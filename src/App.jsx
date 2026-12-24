@@ -1,0 +1,142 @@
+import React, { useState, useEffect } from 'react';
+import { supabase } from './lib/supabase';
+import AuthPage from './pages/AuthPage';
+import AdminDashboard from './pages/AdminDashboard';
+import MerchantDashboard from './pages/MerchantDashboard';
+import DriverDashboard from './pages/DriverDashboard';
+import CustomerApp from './pages/CustomerApp';
+import NotificationsBell from './components/NotificationsBell';
+import { ShoppingBag, LogOut, LayoutDashboard, Store } from 'lucide-react';
+
+export default function App() {
+  const [session, setSession] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [adminViewAsCustomer, setAdminViewAsCustomer] = useState(false);
+
+  const ensureAndFetchProfile = async (user) => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      if (data) {
+        setProfile(data);
+      } else {
+        const isSuper = user.email?.toLowerCase() === 'thaaeralhamdan855@gmail.com';
+        const fallbackRole = isSuper ? 'super_admin' : (user.user_metadata?.role || 'customer');
+        const newProfile = {
+          id: user.id,
+          email: user.email,
+          full_name: user.user_metadata?.full_name || 'المدير العام',
+          phone: user.user_metadata?.phone || '',
+          role: fallbackRole,
+          is_approved: isSuper || fallbackRole === 'customer',
+        };
+        const { data: inserted } = await supabase
+          .from('profiles')
+          .upsert(newProfile)
+          .select()
+          .maybeSingle();
+        setProfile(inserted || newProfile);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      if (session?.user) ensureAndFetchProfile(session.user);
+      else setLoading(false);
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+      if (session?.user) ensureAndFetchProfile(session.user);
+      else {
+        setProfile(null);
+        setLoading(false);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center space-y-2">
+          <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
+          <p className="text-xs font-bold text-gray-500">جاري تحميل منصة طلباتك...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!session || !profile) {
+    return <AuthPage />;
+  }
+
+  const isAdminOrMod = profile.role === 'super_admin' || profile.role === 'moderator';
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <header className="bg-white border-b border-gray-100 sticky top-0 z-30">
+        <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 bg-emerald-600 text-white rounded-xl flex items-center justify-center">
+              <ShoppingBag className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="font-extrabold text-sm text-gray-900">طلباتك</span>
+              <span className="text-[10px] text-gray-400 mr-2 hidden sm:inline">({profile.full_name})</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {isAdminOrMod && (
+              <button
+                onClick={() => setAdminViewAsCustomer(!adminViewAsCustomer)}
+                className="text-xs font-bold px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 flex items-center gap-1 hover:bg-emerald-100 transition"
+              >
+                {adminViewAsCustomer ? (
+                  <><LayoutDashboard className="w-3.5 h-3.5" /> لوحة الإدارة</>
+                ) : (
+                  <><Store className="w-3.5 h-3.5" /> تصفح كزبون</>
+                )}
+              </button>
+            )}
+
+            <NotificationsBell userId={profile.id} />
+
+            <button
+              onClick={() => supabase.auth.signOut()}
+              className="p-2 rounded-full text-gray-500 hover:bg-red-50 hover:text-red-600 transition"
+              title="تسجيل الخروج"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="py-2">
+        {isAdminOrMod ? (
+          adminViewAsCustomer ? <CustomerApp profile={profile} /> : <AdminDashboard profile={profile} />
+        ) : profile.role === 'merchant' ? (
+          <MerchantDashboard profile={profile} />
+        ) : profile.role === 'driver' ? (
+          <DriverDashboard profile={profile} />
+        ) : (
+          <CustomerApp profile={profile} />
+        )}
+      </main>
+    </div>
+  );
+}
