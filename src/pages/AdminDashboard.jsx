@@ -42,7 +42,11 @@ export default function AdminDashboard({ profile }) {
 
     if (cRes.data) {
       setCities(cRes.data);
-      if (!selectedCityId && cRes.data.length > 0) setSelectedCityId(cRes.data[0].id);
+      if (cRes.data.length > 0 && !cRes.data.some((c) => c.id === selectedCityId)) {
+        setSelectedCityId(cRes.data[0].id);
+      } else if (cRes.data.length === 0) {
+        setSelectedCityId('');
+      }
     }
     if (zRes.data) setZones(zRes.data);
     if (uRes.data) setUsers(uRes.data);
@@ -61,6 +65,25 @@ export default function AdminDashboard({ profile }) {
     const { error } = await supabase.from('cities').insert({ name: newCityName.trim(), currency: newCityCurrency });
     if (error) return alert('خطأ: ' + error.message);
     setNewCityName('');
+    loadAllData();
+  };
+
+  const editCity = async (city) => {
+    const newName = prompt('أدخل الاسم الجديد للمدينة:', city.name);
+    if (!newName || !newName.trim()) return;
+    const newCurr = prompt('أدخل رمز العملة لهذه المدينة:', city.currency) || city.currency;
+    const { error } = await supabase
+      .from('cities')
+      .update({ name: newName.trim(), currency: newCurr.trim() })
+      .eq('id', city.id);
+    if (error) return alert('خطأ في التعديل: ' + error.message);
+    loadAllData();
+  };
+
+  const deleteCity = async (city) => {
+    if (!confirm(`هل أنت متأكد من حذف مدينة "${city.name}"؟ سيتم حذف جميع المناطق التابعة لها تلقائياً.`)) return;
+    const { error } = await supabase.from('cities').delete().eq('id', city.id);
+    if (error) return alert('خطأ في الحذف: ' + error.message);
     loadAllData();
   };
 
@@ -131,7 +154,7 @@ export default function AdminDashboard({ profile }) {
   const handleAssignModerator = async (e) => {
     e.preventDefault();
     const target = users.find((u) => u.email.toLowerCase() === modEmail.trim().toLowerCase());
-    if (!target) return alert('لم يتم العثور على مستخدم بهذا البريد الإلكتروني. اطلب منه إنشاء حساب في التطبيق أولاً.');
+    if (!target) return alert('لم يتم العثور على مستخدم بهذا البريد الإلكتروني.');
     if (target.role === 'super_admin') return alert('لا يمكن تعديل حساب المدير العام.');
 
     await supabase.from('profiles').update({ role: 'moderator', permissions: modPerms }).eq('id', target.id);
@@ -206,7 +229,7 @@ export default function AdminDashboard({ profile }) {
       {activeTab === 'cities' && perms.can_manage_cities && (
         <div className="grid md:grid-cols-2 gap-6">
           <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
-            <h3 className="font-bold text-gray-800 text-sm">1. إضافة مدينة جديدة (بلا قيود)</h3>
+            <h3 className="font-bold text-gray-800 text-sm">1. إضافة وإدارة المدن (بلا قيود)</h3>
             <form onSubmit={handleAddCity} className="flex gap-2">
               <input
                 type="text"
@@ -229,13 +252,35 @@ export default function AdminDashboard({ profile }) {
               </button>
             </form>
 
-            <div className="divide-y">
-              {cities.map((c) => (
-                <div key={c.id} className="py-2.5 flex items-center justify-between text-sm">
-                  <span className="font-bold text-gray-800">{c.name} <span className="text-xs text-gray-400">({c.currency})</span></span>
-                  <span className="text-xs bg-emerald-50 text-emerald-700 px-2 py-1 rounded-lg">مفعّلة</span>
-                </div>
-              ))}
+            <div className="divide-y max-h-72 overflow-y-auto">
+              {cities.length === 0 ? (
+                <div className="py-4 text-center text-xs text-gray-400">لا توجد مدن مضافة بعد</div>
+              ) : (
+                cities.map((c) => (
+                  <div key={c.id} className="py-2.5 flex items-center justify-between text-sm">
+                    <span className="font-bold text-gray-800">
+                      {c.name} <span className="text-xs text-gray-400">({c.currency})</span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-lg">مفعّلة</span>
+                      <button
+                        onClick={() => editCity(c)}
+                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                        title="تعديل المدينة"
+                      >
+                        <Edit2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => deleteCity(c)}
+                        className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition"
+                        title="حذف المدينة"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
