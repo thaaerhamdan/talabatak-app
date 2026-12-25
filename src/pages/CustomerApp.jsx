@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import MapPicker from '../components/MapPicker';
-import { Search, ShoppingBag, Store, Image as ImageIcon, Plus, Minus, ArrowRight, Clock, CheckCircle2, MapPin } from 'lucide-react';
+import { Search, ShoppingBag, Store, Image as ImageIcon, Plus, Minus, ArrowRight, MapPin, LogIn } from 'lucide-react';
 
 const CATEGORIES = [
   { id: 'all', label: 'الكل' },
@@ -12,7 +12,7 @@ const CATEGORIES = [
   { id: 'gifts', label: 'هدايا' },
 ];
 
-export default function CustomerApp({ profile }) {
+export default function CustomerApp({ profile, onRequireAuth }) {
   const [cities, setCities] = useState([]);
   const [selectedCityId, setSelectedCityId] = useState('');
   const [zones, setZones] = useState([]);
@@ -39,6 +39,10 @@ export default function CustomerApp({ profile }) {
   // طلباتي السابقة والحالية
   const [viewMode, setViewMode] = useState('browse');
   const [myOrders, setMyOrders] = useState([]);
+
+  useEffect(() => {
+    if (profile?.phone) setCustomerPhone(profile.phone);
+  }, [profile]);
 
   useEffect(() => {
     const init = async () => {
@@ -69,6 +73,7 @@ export default function CustomerApp({ profile }) {
   }, [selectedCityId]);
 
   const loadMyOrders = async () => {
+    if (!profile) return;
     const { data } = await supabase
       .from('orders')
       .select('*, stores(name), cities(currency), order_items(*)')
@@ -78,8 +83,8 @@ export default function CustomerApp({ profile }) {
   };
 
   useEffect(() => {
-    if (viewMode === 'orders') loadMyOrders();
-  }, [viewMode]);
+    if (viewMode === 'orders' && profile) loadMyOrders();
+  }, [viewMode, profile]);
 
   const openStore = async (store) => {
     setActiveStore(store);
@@ -116,6 +121,22 @@ export default function CustomerApp({ profile }) {
     );
   };
 
+  const handleOpenCheckout = () => {
+    if (!profile) {
+      onRequireAuth();
+      return;
+    }
+    setShowCheckout(true);
+  };
+
+  const handleOpenOrders = () => {
+    if (!profile) {
+      onRequireAuth();
+      return;
+    }
+    setViewMode('orders');
+  };
+
   const subtotal = cart.reduce((acc, i) => acc + Number(i.price) * i.quantity, 0);
   const selectedZone = zones.find((z) => z.id === selectedZoneId);
   const deliveryFee = Number(selectedZone?.delivery_fee || 0);
@@ -123,6 +144,7 @@ export default function CustomerApp({ profile }) {
 
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
+    if (!profile) return onRequireAuth();
     if (cart.length === 0) return;
     if (!deliveryAddress.trim() || !customerPhone.trim()) return alert('يرجى إدخال العنوان ورقم الهاتف.');
 
@@ -161,7 +183,6 @@ export default function CustomerApp({ profile }) {
       }));
       await supabase.from('order_items').insert(itemsToInsert);
 
-      // إشعار فوري للتاجر بوصول طلب جديد
       await supabase.from('notifications').insert({
         user_id: activeStore.owner_id,
         title: `طلب جديد #${order.order_number}!`,
@@ -202,33 +223,33 @@ export default function CustomerApp({ profile }) {
   };
 
   return (
-    <div className="max-w-4xl mx-auto p-4 pb-24 space-y-5">
-      {/* شريط التنقل العلوي للزبون */}
-      <div className="bg-white p-3 rounded-2xl border shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <MapPin className="w-4 h-4 text-emerald-600" />
+    <div className="max-w-5xl mx-auto px-3 py-3 pb-24 space-y-3">
+      {/* شريط المدينة والتنقل الخفيف */}
+      <div className="bg-white px-3 py-2 rounded-2xl border border-gray-100 shadow-sm flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <MapPin className="w-4 h-4 text-emerald-600 flex-shrink-0" />
           <select
             value={selectedCityId}
             onChange={(e) => { setSelectedCityId(e.target.value); setActiveStore(null); }}
-            className="text-xs font-extrabold text-gray-800 bg-gray-100 px-3 py-2 rounded-xl focus:outline-none"
+            className="text-xs font-extrabold text-gray-800 bg-gray-50 px-2.5 py-1.5 rounded-xl border border-gray-200 focus:outline-none"
           >
-            {cities.length === 0 && <option value="">لا توجد مدن مضافة بعد</option>}
+            {cities.length === 0 && <option value="">اختر المدينة</option>}
             {cities.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex gap-1.5">
           <button
             onClick={() => { setViewMode('browse'); setActiveStore(null); }}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold ${viewMode === 'browse' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${viewMode === 'browse' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
           >
-            تصفح المتاجر
+            المتاجر
           </button>
           <button
-            onClick={() => setViewMode('orders')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold ${viewMode === 'orders' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
+            onClick={handleOpenOrders}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${viewMode === 'orders' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
           >
             طلباتي
           </button>
@@ -237,12 +258,12 @@ export default function CustomerApp({ profile }) {
 
       {viewMode === 'orders' ? (
         <div className="space-y-3">
-          <h2 className="font-extrabold text-base text-gray-900">تتبع طلباتي</h2>
+          <h2 className="font-extrabold text-sm text-gray-900">تتبع طلباتي</h2>
           {myOrders.length === 0 ? (
             <div className="bg-white p-8 rounded-2xl text-center text-xs text-gray-400 border">لم تقم بأي طلبات حتى الآن</div>
           ) : (
             myOrders.map((o) => (
-              <div key={o.id} className="bg-white p-4 rounded-2xl border shadow-sm space-y-3">
+              <div key={o.id} className="bg-white p-4 rounded-2xl border shadow-sm space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-extrabold text-sm">طلب #{o.order_number} • {o.stores?.name}</span>
                   <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700">
@@ -264,16 +285,16 @@ export default function CustomerApp({ profile }) {
         </div>
       ) : activeStore ? (
         /* واجهة المتجر من الداخل */
-        <div className="space-y-4">
+        <div className="space-y-3">
           <button
             onClick={() => setActiveStore(null)}
             className="text-xs font-bold text-gray-600 flex items-center gap-1 hover:text-emerald-600"
           >
-            <ArrowRight className="w-4 h-4" /> العودة لقائمة المتاجر
+            <ArrowRight className="w-4 h-4" /> العودة للمتاجر
           </button>
 
           <div className="bg-white rounded-2xl border overflow-hidden shadow-sm">
-            <div className="h-44 bg-gray-200 relative">
+            <div className="h-40 bg-gray-100 relative">
               {activeStore.banner_url ? (
                 <img src={activeStore.banner_url} alt={activeStore.name} className="w-full h-full object-cover" />
               ) : (
@@ -282,15 +303,15 @@ export default function CustomerApp({ profile }) {
                 </div>
               )}
             </div>
-            <div className="p-4 flex items-center justify-between">
+            <div className="p-3.5 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                {activeStore.logo_url && <img src={activeStore.logo_url} alt="logo" className="w-14 h-14 rounded-xl object-cover border" />}
+                {activeStore.logo_url && <img src={activeStore.logo_url} alt="logo" className="w-12 h-12 rounded-xl object-cover border" />}
                 <div>
-                  <h2 className="text-lg font-extrabold text-gray-900">{activeStore.name}</h2>
+                  <h2 className="text-base font-extrabold text-gray-900">{activeStore.name}</h2>
                   <p className="text-xs text-gray-500">{activeStore.description}</p>
                 </div>
               </div>
-              <span className={`text-xs font-bold px-3 py-1 rounded-full ${activeStore.is_open ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+              <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${activeStore.is_open ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
                 {activeStore.is_open ? 'مفتوح' : 'مغلق'}
               </span>
             </div>
@@ -298,47 +319,47 @@ export default function CustomerApp({ profile }) {
             <div className="flex border-t">
               <button
                 onClick={() => setStoreTab('menu')}
-                className={`flex-1 py-3 text-xs font-bold flex items-center justify-center gap-1.5 ${storeTab === 'menu' ? 'border-b-2 border-emerald-600 text-emerald-600' : 'text-gray-500'}`}
+                className={`flex-1 py-2.5 text-xs font-bold flex items-center justify-center gap-1.5 ${storeTab === 'menu' ? 'border-b-2 border-emerald-600 text-emerald-600' : 'text-gray-500'}`}
               >
-                <Store className="w-4 h-4" /> قائمة الأصناف ({products.length})
+                <Store className="w-3.5 h-3.5" /> الأصناف ({products.length})
               </button>
               <button
                 onClick={() => setStoreTab('gallery')}
-                className={`flex-1 py-3 text-xs font-bold flex items-center justify-center gap-1.5 ${storeTab === 'gallery' ? 'border-b-2 border-emerald-600 text-emerald-600' : 'text-gray-500'}`}
+                className={`flex-1 py-2.5 text-xs font-bold flex items-center justify-center gap-1.5 ${storeTab === 'gallery' ? 'border-b-2 border-emerald-600 text-emerald-600' : 'text-gray-500'}`}
               >
-                <ImageIcon className="w-4 h-4" /> صور المتجر ({gallery.length})
+                <ImageIcon className="w-3.5 h-3.5" /> صور المتجر ({gallery.length})
               </button>
             </div>
           </div>
 
           {storeTab === 'menu' ? (
-            <div className="grid sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {products.map((p) => {
                 const inCart = cart.find((i) => i.id === p.id);
                 return (
-                  <div key={p.id} className="bg-white p-3.5 rounded-2xl border flex items-center justify-between gap-3 shadow-sm">
-                    <div className="flex items-center gap-3">
+                  <div key={p.id} className="bg-white p-3 rounded-2xl border border-gray-100 flex items-center justify-between gap-2.5 shadow-sm">
+                    <div className="flex items-center gap-2.5">
                       {p.image_url ? (
-                        <img src={p.image_url} alt={p.name} className="w-16 h-16 rounded-xl object-cover flex-shrink-0" />
+                        <img src={p.image_url} alt={p.name} className="w-14 h-14 rounded-xl object-cover flex-shrink-0" />
                       ) : (
-                        <div className="w-16 h-16 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-extrabold text-sm flex-shrink-0">
+                        <div className="w-14 h-14 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-extrabold text-xs flex-shrink-0">
                           {p.name.slice(0, 2)}
                         </div>
                       )}
                       <div>
-                        <h4 className="font-bold text-sm text-gray-900">{p.name}</h4>
-                        {p.description && <p className="text-[11px] text-gray-500 line-clamp-1">{p.description}</p>}
-                        <div className="text-xs font-extrabold text-emerald-600 mt-1">
+                        <h4 className="font-bold text-xs text-gray-900">{p.name}</h4>
+                        {p.description && <p className="text-[11px] text-gray-400 line-clamp-1">{p.description}</p>}
+                        <div className="text-xs font-extrabold text-emerald-600 mt-0.5">
                           {p.price} {activeStore.cities?.currency}
                         </div>
                       </div>
                     </div>
 
                     {inCart ? (
-                      <div className="flex items-center gap-2 bg-emerald-50 px-2 py-1 rounded-xl">
-                        <button onClick={() => updateQty(p.id, 1)} className="p-1 text-emerald-700"><Plus className="w-4 h-4" /></button>
+                      <div className="flex items-center gap-1.5 bg-emerald-50 px-2 py-1 rounded-xl">
+                        <button onClick={() => updateQty(p.id, 1)} className="p-0.5 text-emerald-700"><Plus className="w-3.5 h-3.5" /></button>
                         <span className="text-xs font-extrabold">{inCart.quantity}</span>
-                        <button onClick={() => updateQty(p.id, -1)} className="p-1 text-emerald-700"><Minus className="w-4 h-4" /></button>
+                        <button onClick={() => updateQty(p.id, -1)} className="p-0.5 text-emerald-700"><Minus className="w-3.5 h-3.5" /></button>
                       </div>
                     ) : (
                       <button
@@ -353,44 +374,47 @@ export default function CustomerApp({ profile }) {
               })}
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
               {gallery.length === 0 ? (
                 <div className="col-span-full bg-white p-8 rounded-2xl text-center text-xs text-gray-400 border">لم يضف المتجر صوراً إضافية بعد</div>
               ) : (
                 gallery.map((g) => (
-                  <img key={g.id} src={g.image_url} alt="store" className="w-full h-40 object-cover rounded-2xl border" />
+                  <img key={g.id} src={g.image_url} alt="store" className="w-full h-36 object-cover rounded-2xl border" />
                 ))
               )}
             </div>
           )}
         </div>
       ) : (
-        /* الصفحة الرئيسية للزبون (البحث، التصنيفات، المتاجر) */
+        /* الصفحة الرئيسية للزائر والزبون: عرض 4 واجهات متاجر فوراً بتصميم أنيق وخفيف */
         <>
-          <div className="relative">
-            <Search className="w-4 h-4 text-gray-400 absolute right-3.5 top-3.5" />
-            <input
-              type="text"
-              placeholder="ابحث عن مطعم، سوبرماركت، صيدلية..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pr-10 pl-4 py-3 bg-white border border-gray-200 rounded-2xl text-sm shadow-sm focus:outline-none focus:border-emerald-600"
-            />
+          <div className="flex gap-2 items-center">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-gray-400 absolute right-3 top-2.5" />
+              <input
+                type="text"
+                placeholder="ابحث عن مطعم، سوبرماركت، صيدلية..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pr-9 pl-3 py-2 bg-white border border-gray-200 rounded-xl text-xs shadow-sm focus:outline-none focus:border-emerald-600"
+              />
+            </div>
           </div>
 
-          <div className="flex gap-2 overflow-x-auto pb-1">
+          <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat.id}
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition ${selectedCategory === cat.id ? 'bg-emerald-600 text-white shadow' : 'bg-white text-gray-700 border'}`}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${selectedCategory === cat.id ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white text-gray-600 border border-gray-100'}`}
               >
                 {cat.label}
               </button>
             ))}
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-4">
+          {/* شبكة 2x2 أنيقة وخفيفة على العين تظهر 4 واجهات متاجر فوراً على الشاشة */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {filteredStores.length === 0 ? (
               <div className="col-span-full bg-white p-10 rounded-2xl text-center text-xs text-gray-400 border">
                 لا توجد متاجر متاحة في هذه المدينة أو القسم حالياً
@@ -400,27 +424,36 @@ export default function CustomerApp({ profile }) {
                 <div
                   key={store.id}
                   onClick={() => openStore(store)}
-                  className="bg-white rounded-2xl border overflow-hidden shadow-sm hover:shadow-md transition cursor-pointer"
+                  className="bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm hover:shadow-md transition cursor-pointer flex flex-col group"
                 >
-                  <div className="h-36 bg-gray-100 relative">
+                  <div className="h-28 sm:h-32 bg-gray-100 relative overflow-hidden">
                     {store.banner_url ? (
-                      <img src={store.banner_url} alt={store.name} className="w-full h-full object-cover" />
+                      <img
+                        src={store.banner_url}
+                        alt={store.name}
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                      />
                     ) : (
-                      <div className="w-full h-full bg-gradient-to-r from-emerald-500 to-teal-600 flex items-center justify-center text-white font-extrabold">
+                      <div className="w-full h-full bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white font-extrabold text-xs px-2 text-center">
                         {store.name}
                       </div>
                     )}
-                    {!store.is_open && (
-                      <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white font-bold text-xs">
-                        مغلق حالياً
+                    <span className={`absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded-full shadow-sm ${store.is_open ? 'bg-white/95 text-emerald-700' : 'bg-red-600 text-white'}`}>
+                      {store.is_open ? 'مفتوح' : 'مغلق'}
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 flex items-center gap-2">
+                    {store.logo_url ? (
+                      <img src={store.logo_url} alt="logo" className="w-9 h-9 rounded-xl object-cover border border-gray-100 flex-shrink-0" />
+                    ) : (
+                      <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-extrabold text-xs flex-shrink-0">
+                        {store.name.slice(0, 2)}
                       </div>
                     )}
-                  </div>
-                  <div className="p-3.5 flex items-center gap-3">
-                    {store.logo_url && <img src={store.logo_url} alt="logo" className="w-12 h-12 rounded-xl object-cover border" />}
-                    <div>
-                      <h3 className="font-extrabold text-sm text-gray-900">{store.name}</h3>
-                      <p className="text-xs text-gray-500 line-clamp-1">{store.description || store.cities?.name}</p>
+                    <div className="min-w-0">
+                      <h3 className="font-extrabold text-xs text-gray-900 truncate">{store.name}</h3>
+                      <p className="text-[10px] text-gray-400 truncate mt-0.5">{store.description || store.cities?.name}</p>
                     </div>
                   </div>
                 </div>
@@ -432,13 +465,14 @@ export default function CustomerApp({ profile }) {
 
       {/* زر السلة العائم */}
       {cart.length > 0 && !showCheckout && (
-        <div className="fixed bottom-4 left-4 right-4 max-w-4xl mx-auto z-30">
+        <div className="fixed bottom-4 left-3 right-3 max-w-4xl mx-auto z-30">
           <button
-            onClick={() => setShowCheckout(true)}
-            className="w-full bg-emerald-600 text-white p-4 rounded-2xl shadow-2xl flex items-center justify-between font-extrabold text-sm hover:bg-emerald-700 transition"
+            onClick={handleOpenCheckout}
+            className="w-full bg-emerald-600 text-white p-3.5 rounded-2xl shadow-xl flex items-center justify-between font-extrabold text-xs sm:text-sm hover:bg-emerald-700 transition"
           >
             <span className="flex items-center gap-2">
-              <ShoppingBag className="w-5 h-5" /> عرض السلة وإتمام الطلب ({cart.reduce((a, b) => a + b.quantity, 0)} أصناف)
+              <ShoppingBag className="w-4 h-4" />
+              {profile ? `إتمام الطلب (${cart.reduce((a, b) => a + b.quantity, 0)} أصناف)` : 'سجّل برقمك لإتمام الطلب'}
             </span>
             <span>{subtotal} {activeStore?.cities?.currency}</span>
           </button>
@@ -450,7 +484,7 @@ export default function CustomerApp({ profile }) {
         <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-extrabold text-base">إتمام الطلب (الدفع نقداً عند الاستلام)</h3>
+              <h3 className="font-extrabold text-sm">إتمام الطلب (الدفع نقداً عند الاستلام)</h3>
               <button onClick={() => setShowCheckout(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
             </div>
 

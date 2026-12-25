@@ -6,17 +6,18 @@ import MerchantDashboard from './pages/MerchantDashboard';
 import DriverDashboard from './pages/DriverDashboard';
 import CustomerApp from './pages/CustomerApp';
 import NotificationsBell from './components/NotificationsBell';
-import { ShoppingBag, LogOut, LayoutDashboard, Store } from 'lucide-react';
+import { ShoppingBag, LogOut, LayoutDashboard, Store, LogIn, X } from 'lucide-react';
 
 export default function App() {
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [adminViewAsCustomer, setAdminViewAsCustomer] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
 
   const ensureAndFetchProfile = async (user) => {
     try {
-      const { data, error } = await supabase
+      const { data } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', user.id)
@@ -42,6 +43,7 @@ export default function App() {
           .maybeSingle();
         setProfile(inserted || newProfile);
       }
+      setShowAuthModal(false);
     } catch (err) {
       console.error(err);
     } finally {
@@ -72,71 +74,102 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="text-center space-y-2">
-          <div className="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
-          <p className="text-xs font-bold text-gray-500">جاري تحميل منصة طلباتك...</p>
+          <div className="w-9 h-9 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
+          <p className="text-xs font-bold text-gray-500">جاري تحميل طلباتك...</p>
         </div>
       </div>
     );
   }
 
-  if (!session || !profile) {
-    return <AuthPage />;
-  }
-
-  const isAdminOrMod = profile.role === 'super_admin' || profile.role === 'moderator';
+  const isAdminOrMod = profile?.role === 'super_admin' || profile?.role === 'moderator';
 
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="bg-white border-b border-gray-100 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between">
+        <div className="max-w-5xl mx-auto px-3 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-emerald-600 text-white rounded-xl flex items-center justify-center">
+            <div className="w-8 h-8 bg-emerald-600 text-white rounded-xl flex items-center justify-center shadow-sm">
               <ShoppingBag className="w-4 h-4" />
             </div>
             <div>
               <span className="font-extrabold text-sm text-gray-900">طلباتك</span>
-              <span className="text-[10px] text-gray-400 mr-2 hidden sm:inline">({profile.full_name})</span>
+              {profile && (
+                <span className="text-[10px] text-gray-400 mr-2 hidden sm:inline">({profile.full_name})</span>
+              )}
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {isAdminOrMod && (
+            {!session || !profile ? (
               <button
-                onClick={() => setAdminViewAsCustomer(!adminViewAsCustomer)}
-                className="text-xs font-bold px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 flex items-center gap-1 hover:bg-emerald-100 transition"
+                onClick={() => setShowAuthModal(true)}
+                className="text-xs font-bold px-3.5 py-2 rounded-xl bg-emerald-600 text-white flex items-center gap-1.5 hover:bg-emerald-700 transition shadow-sm"
               >
-                {adminViewAsCustomer ? (
-                  <><LayoutDashboard className="w-3.5 h-3.5" /> لوحة الإدارة</>
-                ) : (
-                  <><Store className="w-3.5 h-3.5" /> تصفح كزبون</>
-                )}
+                <LogIn className="w-3.5 h-3.5" /> دخول / تسجيل
               </button>
+            ) : (
+              <>
+                {isAdminOrMod && (
+                  <button
+                    onClick={() => setAdminViewAsCustomer(!adminViewAsCustomer)}
+                    className="text-xs font-bold px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 flex items-center gap-1 hover:bg-emerald-100 transition"
+                  >
+                    {adminViewAsCustomer ? (
+                      <><LayoutDashboard className="w-3.5 h-3.5" /> لوحة الإدارة</>
+                    ) : (
+                      <><Store className="w-3.5 h-3.5" /> تصفح كزبون</>
+                    )}
+                  </button>
+                )}
+
+                <NotificationsBell userId={profile.id} />
+
+                <button
+                  onClick={() => supabase.auth.signOut()}
+                  className="p-2 rounded-full text-gray-500 hover:bg-red-50 hover:text-red-600 transition"
+                  title="تسجيل الخروج"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </>
             )}
-
-            <NotificationsBell userId={profile.id} />
-
-            <button
-              onClick={() => supabase.auth.signOut()}
-              className="p-2 rounded-full text-gray-500 hover:bg-red-50 hover:text-red-600 transition"
-              title="تسجيل الخروج"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
           </div>
         </div>
       </header>
 
-      <main className="py-2">
-        {isAdminOrMod ? (
-          adminViewAsCustomer ? <CustomerApp profile={profile} /> : <AdminDashboard profile={profile} />
+      <main className="py-1">
+        {!session || !profile ? (
+          <CustomerApp profile={null} onRequireAuth={() => setShowAuthModal(true)} />
+        ) : isAdminOrMod ? (
+          adminViewAsCustomer ? (
+            <CustomerApp profile={profile} onRequireAuth={() => setShowAuthModal(true)} />
+          ) : (
+            <AdminDashboard profile={profile} />
+          )
         ) : profile.role === 'merchant' ? (
           <MerchantDashboard profile={profile} />
         ) : profile.role === 'driver' ? (
           <DriverDashboard profile={profile} />
         ) : (
-          <CustomerApp profile={profile} />
+          <CustomerApp profile={profile} onRequireAuth={() => setShowAuthModal(true)} />
         )}
       </main>
+
+      {/* نافذة تسجيل الدخول المنبثقة عند الحاجة فقط */}
+      {showAuthModal && (!session || !profile) && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 overflow-y-auto">
+          <div className="relative w-full max-w-md">
+            <button
+              onClick={() => setShowAuthModal(false)}
+              className="absolute top-3 left-3 z-10 bg-gray-100 hover:bg-gray-200 text-gray-700 p-2 rounded-full"
+              title="إغلاق"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <AuthPage />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
