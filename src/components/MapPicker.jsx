@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Navigation, MapPin } from 'lucide-react';
+import { Navigation, MapPin, ExternalLink } from 'lucide-react';
 
+const CDN_BASE = 'https://unpkg.com' + '/leaflet@1.9.4/dist/images/';
 const markerIcon = new L.Icon({
-  iconUrl: 'https://unpkg.com',
-  iconRetinaUrl: 'https://unpkg.com',
-  shadowUrl: 'https://unpkg.com',
+  iconUrl: CDN_BASE + 'marker-icon.png',
+  iconRetinaUrl: CDN_BASE + 'marker-icon-2x.png',
+  shadowUrl: CDN_BASE + 'marker-shadow.png',
   iconSize: [25, 41],
   iconAnchor: [12, 41],
 });
@@ -47,6 +48,12 @@ export default function MapPicker({ position, setPosition, readOnly = false }) {
     );
   };
 
+  const googleMapsUrl = position
+    ? 'https://google.com' + `/maps/dir/?api=1&destination=${position.lat},${position.lng}`
+    : '#';
+
+  const geoAppUrl = position ? `geo:${position.lat},${position.lng}?q=${position.lat},${position.lng}` : '#';
+
   return (
     <div className="space-y-2">
       {!readOnly && (
@@ -81,14 +88,22 @@ export default function MapPicker({ position, setPosition, readOnly = false }) {
       </div>
 
       {readOnly && position && (
-        <a
-          href={`https://google.com{position.lat},${position.lng}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="block w-full text-center bg-blue-600 text-white text-xs font-bold py-2.5 rounded-xl hover:bg-blue-700 transition"
-        >
-          فتح المسار والاتجاهات في الخريطة
-        </a>
+        <div className="grid grid-cols-2 gap-2">
+          <a
+            href={googleMapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-center bg-blue-600 text-white text-xs font-bold py-2.5 px-2 rounded-xl hover:bg-blue-700 transition flex items-center justify-center gap-1"
+          >
+            <ExternalLink className="w-3.5 h-3.5" /> مسار خرائط جوجل
+          </a>
+          <a
+            href={geoAppUrl}
+            className="text-center bg-emerald-600 text-white text-xs font-bold py-2.5 px-2 rounded-xl hover:bg-emerald-700 transition flex items-center justify-center gap-1"
+          >
+            <Navigation className="w-3.5 h-3.5" /> فتح في تطبيق الخرائط
+          </a>
+        </div>
       )}
     </div>
   );
