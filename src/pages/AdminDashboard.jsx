@@ -116,6 +116,23 @@ export default function AdminDashboard({ profile }) {
   };
 
   // 2. الموافقة على الحسابات والمتاجر
+  const deleteStorePermanently = async (store) => {
+    if (!confirm(`تحذير: هل أنت متأكد من حذف متجر "${store.name}" وجميع أصنافه نهائياً؟ لا يمكن التراجع عن هذا الإجراء.`)) return;
+    const { error } = await supabase.from("stores").delete().eq("id", store.id);
+    if (error) return alert("خطأ في حذف المتجر: " + error.message);
+    alert("تم حذف المتجر نهائياً.");
+    loadAllData();
+  };
+
+  const deleteUserPermanently = async (user) => {
+    const roleLabel = user.role === "merchant" ? "التاجر" : "مندوب التوصيل";
+    if (!confirm(`تحذير: هل أنت متأكد من حذف حساب ${roleLabel} "${user.full_name}" نهائياً من النظام؟`)) return;
+    const { error } = await supabase.rpc("admin_delete_user_completely", { target_user_id: user.id });
+    if (error) return alert("خطأ في الحذف: " + error.message);
+    alert(`تم حذف حساب ${roleLabel} نهائياً.`);
+    loadAllData();
+  };
+
   const toggleUserApproval = async (user) => {
     const nextStatus = !user.is_approved;
     await supabase.from('profiles').update({ is_approved: nextStatus }).eq('id', user.id);
