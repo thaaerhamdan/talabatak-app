@@ -289,7 +289,11 @@ export default function MerchantDashboard({ profile }) {
                     {store.name}
                     {!store.is_approved && <span className="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">بانتظار اعتماد الإدارة</span>}
                   </h2>
-                  <p className="text-xs text-gray-500">{store.cities?.name} • عمولة المنصة: {store.commission_rate}%</p>
+                  <p className="text-xs text-gray-500">
+                    {store.cities?.name} • {store.billing_type === "monthly" 
+                      ? `اشتراك شهري: ${store.monthly_fee} ${store.cities?.currency || ""} (ينتهي: ${store.subscription_expires_at ? new Date(store.subscription_expires_at).toLocaleDateString("ar-SY") : "غير محدد"})`
+                      : `عمولة المنصة: ${store.commission_rate}%`}
+                  </p>
                 </div>
               </div>
 
