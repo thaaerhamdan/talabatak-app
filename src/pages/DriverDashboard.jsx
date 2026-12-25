@@ -251,7 +251,8 @@ export default function DriverDashboard({ profile }) {
                 </div>
 
                 <div className="text-xs text-gray-600 space-y-1">
-                  <div><b>المتاجر المطلوبة:</b> {grp.orders.map((o) => o.stores?.name).join(' + ')}</div>
+                  <div><b>المصدر:</b> {grp.orders[0]?.order_type === 'custom' ? `توصيل خاص من: ${grp.orders[0]?.pickup_address}` : grp.orders.map((o) => o.stores?.name).join(' + ')}</div>
+                  {grp.orders[0]?.order_type === 'custom' && <div className="text-amber-800 font-bold"><b>تفاصيل الغرض:</b> {grp.orders[0]?.notes}</div>}
                   <div><b>العنوان:</b> {grp.zoneName || ''} — {grp.address}</div>
                   <div><b>رأس المال المطلوب لمحاسبة المتاجر:</b> {grp.totalSubtotal} {grp.currency} | <b>تقبض من الزبون:</b> {grp.grandTotal} {grp.currency}</div>
                 </div>
@@ -300,7 +301,7 @@ export default function DriverDashboard({ profile }) {
                       <div key={ord.id} className={`p-3.5 rounded-2xl border space-y-2.5 ${ord.status === 'picked_up' ? 'bg-emerald-50/40 border-emerald-200' : 'bg-amber-50/40 border-amber-200'}`}>
                         <div className="flex items-center justify-between">
                           <span className="font-extrabold text-xs text-gray-900">
-                            {index + 1}. متجر: {ord.stores?.name} (طلب #{ord.order_number})
+                            {index + 1}. {ord.order_type === 'custom' ? `توصيل خاص من: ${ord.pickup_address}` : `متجر: ${ord.stores?.name}`} (طلب #{ord.order_number})
                           </span>
                           <span className="text-xs font-extrabold text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-lg">
                             ادفع للمتجر: {ord.subtotal} {grp.currency}
@@ -337,7 +338,7 @@ export default function DriverDashboard({ profile }) {
                             onClick={() => confirmStorePickup(ord)}
                             className="w-full bg-amber-600 text-white font-bold py-2 rounded-xl text-xs flex items-center justify-center gap-1 hover:bg-amber-700"
                           >
-                            <PackageCheck className="w-4 h-4" /> تم استلام أصناف {ord.stores?.name} ومحاسبته نقداً
+                            <PackageCheck className="w-4 h-4" /> {ord.order_type === 'custom' ? 'تم استلام الغرض من نقطة الانطلاق' : `تم استلام أصناف ${ord.stores?.name} ومحاسبته نقداً`}
                           </button>
                         ) : (
                           <div className="text-center text-xs font-bold text-emerald-700 py-1">

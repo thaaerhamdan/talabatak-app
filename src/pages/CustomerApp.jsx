@@ -51,6 +51,9 @@ export default function CustomerApp({ profile }) {
   }, [cart]);
   const [showCart, setShowCart] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
+  const [showCustomDelivery, setShowCustomDelivery] = useState(false);
+  const [pickupAddress, setPickupAddress] = useState("");
+  const [customDetails, setCustomDetails] = useState("");
 
   const [selectedZoneId, setSelectedZoneId] = useState('');
   const [customerName, setCustomerName] = useState(profile?.full_name || localStorage.getItem('talabatak_name') || '');
@@ -242,6 +245,73 @@ export default function CustomerApp({ profile }) {
   const totalAmount = subtotal + deliveryFee;
   const currentCurrency = cities.find((c) => c.id === selectedCityId)?.currency || 'ل.س';
 
+  const handlePlaceCustomDelivery = async (e) => {
+    e.preventDefault();
+    if (!customerPhone.trim() || !pickupAddress.trim() || !deliveryAddress.trim() || !customDetails.trim()) {
+      return alert("يرجى تعبئة جميع الحقول المطلوبة للتوصيل الخاص.");
+    }
+    const finalName = customerName.trim() || "زبون طلباتك";
+    const finalPhone = customerPhone.trim();
+    localStorage.setItem("talabatak_name", finalName);
+    localStorage.setItem("talabatak_phone", finalPhone);
+
+    setSubmitting(true);
+    try {
+      const { data: order, error } = await supabase
+        .from("orders")
+        .insert({
+          order_type: "custom",
+          status: "ready",
+          customer_id: profile?.id || null,
+          customer_name: finalName,
+          store_id: null,
+          city_id: selectedCityId || null,
+          zone_id: selectedZoneId || null,
+          pickup_address: pickupAddress.trim(),
+          delivery_address: deliveryAddress.trim(),
+          customer_phone: finalPhone,
+          lat: mapPos?.lat || null,
+          lng: mapPos?.lng || null,
+          subtotal: 0,
+          delivery_fee: baseDeliveryFee,
+          total_amount: baseDeliveryFee,
+          commission_amount: 0,
+          notes: customDetails.trim(),
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      // إشعار فوري للمناديب المعتمدين في نفس المدينة
+      let drvQuery = supabase.from("profiles").select("id").eq("role", "driver").eq("is_approved", true);
+      if (selectedCityId) drvQuery = drvQuery.eq("city_id", selectedCityId);
+      const { data: drivers } = await drvQuery;
+
+      if (drivers?.length) {
+        await supabase.from("notifications").insert(
+          drivers.map((d) => ({
+            user_id: d.id,
+            title: `طلب توصيل خاص جديد #${order.order_number}!`,
+            message: `من: ${pickupAddress} إلى: ${deliveryAddress}`,
+            type: "order",
+            related_id: order.id,
+          }))
+        );
+      }
+
+      setPickupAddress("");
+      setCustomDetails("");
+      setShowCustomDelivery(false);
+      setViewMode("orders");
+      alert("تم إرسال طلب التوصيل الخاص بنجاح! سيتواصل معك المندوب قريباً.");
+    } catch (err) {
+      alert("حدث خطأ: " + err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
     if (cart.length === 0) return;
@@ -422,7 +492,7 @@ export default function CustomerApp({ profile }) {
             myOrders.map((o) => (
               <div key={o.id} className="bg-white p-4 rounded-2xl border shadow-sm space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-extrabold text-sm">طلب #{o.order_number} • {o.stores?.name}</span>
+                  <span className="font-extrabold text-sm">طلب #{o.order_number} • {o.order_type === "custom" ? "توصيل خاص (من مكان لآخر)" : o.stores?.name}</span>
                   <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700">
                     {translateStatus(o.status)}
                   </span>
@@ -557,6 +627,18 @@ export default function CustomerApp({ profile }) {
               className="w-full pr-9 pl-3 py-2.5 bg-white border border-gray-200 rounded-xl text-xs shadow-sm focus:outline-none focus:border-emerald-600"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCustomDelivery(true)}
+            className="w-full bg-gradient-to-l from-amber-500 to-orange-500 text-white p-3 rounded-2xl shadow-sm flex items-center justify-between px-4 hover:opacity-95 transition"
+          >
+            <div className="text-right">
+              <div className="font-extrabold text-xs sm:text-sm">اطلب مندوب توصيل خاص (من مكان لآخر)</div>
+              <div className="text-[10px] text-amber-50">توصيل أغراض، أوراق، أو شراء حاجة من خارج المتاجر</div>
+            </div>
+            <span className="bg-white/20 px-3 py-1 rounded-xl text-xs font-extrabold">اطلب الآن</span>
+          </button>
 
           {smartPriceComparison && (
             <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 rounded-2xl p-3.5 shadow-sm space-y-2.5">
@@ -774,6 +856,96 @@ export default function CustomerApp({ profile }) {
       )}
 
       {/* نافذة تأكيد الشراء المباشر: إدخال الاسم ورقم الهاتف والعنوان والموقع على الخريطة */}
+      {showCustomDelivery && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="font-extrabold text-sm text-amber-700">طلب مندوب توصيل خاص (من مكان لآخر)</h3>
+              <button type="button" onClick={() => setShowCustomDelivery(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
+            </div>
+
+            <form onSubmit={handlePlaceCustomDelivery} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  placeholder="الاسم الكامل"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  className="w-full px-3 py-2.5 border rounded-xl text-sm"
+                />
+                <input
+                  type="tel"
+                  required
+                  placeholder="رقم الهاتف للتواصل (إلزامي)"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  className="w-full px-3 py-2.5 border rounded-xl text-sm"
+                />
+              </div>
+
+              <input
+                type="text"
+                required
+                placeholder="من أين يستلم المندوب الطلب؟ (نقطة الانطلاق / اسم المحل / الحي)"
+                value={pickupAddress}
+                onChange={(e) => setPickupAddress(e.target.value)}
+                className="w-full px-3 py-2.5 border border-amber-200 bg-amber-50/30 rounded-xl text-sm"
+              />
+
+              <textarea
+                required
+                rows={2}
+                placeholder="ما هو الغرض المطلوب توصيله أو شراؤه بالتفصيل؟"
+                value={customDetails}
+                onChange={(e) => setCustomDetails(e.target.value)}
+                className="w-full px-3 py-2 border rounded-xl text-sm"
+              />
+
+              <div>
+                <label className="block text-xs font-bold mb-1">اختر منطقة التسليم (اختياري):</label>
+                <select
+                  value={selectedZoneId}
+                  onChange={(e) => setSelectedZoneId(e.target.value)}
+                  className="w-full px-3 py-2.5 border rounded-xl text-sm bg-white"
+                >
+                  <option value="">-- بدون تحديد منطقة (اختياري) --</option>
+                  {zones.map((z) => (
+                    <option key={z.id} value={z.id}>
+                      {z.name} (أجرة التوصيل: {z.delivery_fee} {currentCurrency})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <input
+                type="text"
+                required
+                placeholder="عنوان التسليم بالتفصيل (إلى أين يصل المندوب؟)"
+                value={deliveryAddress}
+                onChange={(e) => setDeliveryAddress(e.target.value)}
+                className="w-full px-3 py-2.5 border rounded-xl text-sm"
+              />
+
+              <MapPicker position={mapPos} setPosition={setMapPos} />
+
+              <div className="bg-amber-50 p-3 rounded-xl flex justify-between items-center text-xs font-extrabold text-amber-900">
+                <span>أجرة التوصيل المقدرة:</span>
+                <span>{baseDeliveryFee} {currentCurrency}</span>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full bg-amber-600 text-white font-extrabold py-3.5 rounded-2xl text-sm hover:bg-amber-700 transition"
+              >
+                {submitting ? "جاري إرسال الطلب..." : "اطلب المندوب الآن"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {showCheckout && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto space-y-4">
