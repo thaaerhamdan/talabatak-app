@@ -1,20 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import MapPicker from '../components/MapPicker';
-import { Bike, Phone, CheckCircle, Navigation, DollarSign, PackageCheck } from 'lucide-react';
+import { Bike, Phone, CheckCircle, PackageCheck, CheckSquare, Square, Layers } from 'lucide-react';
 
 export default function DriverDashboard({ profile }) {
   const [availableOrders, setAvailableOrders] = useState([]);
   const [myOrders, setMyOrders] = useState([]);
   const [activeTab, setActiveTab] = useState('available');
+  const [checkedItems, setCheckedItems] = useState({});
   const [loading, setLoading] = useState(true);
 
   const loadDriverOrders = async () => {
     setLoading(true);
-    // الطلبات الجاهزة التي لم يأخذها مندوب بعد
     let query = supabase
       .from('orders')
-      .select('*, stores(name, commission_rate), zones(name), cities(currency), profiles!orders_customer_id_fkey(full_name)')
+      .select('*, stores(name, commission_rate), zones(name), cities(currency), profiles!orders_customer_id_fkey(full_name), order_items(*)')
       .eq('status', 'ready')
       .is('driver_id', null)
       .order('created_at', { ascending: false });
@@ -26,7 +26,6 @@ export default function DriverDashboard({ profile }) {
     const { data: avail } = await query;
     if (avail) setAvailableOrders(avail);
 
-    // طلباتي الحالية والمكتملة
     const { data: mine } = await supabase
       .from('orders')
       .select('*, stores(name), zones(name), cities(currency), profiles!orders_customer_id_fkey(full_name), order_items(*)')
@@ -51,6 +50,63 @@ export default function DriverDashboard({ profile }) {
     return () => supabase.removeChannel(channel);
   }, [profile.id, profile.is_approved]);
 
+  // تجميع الطلبات المتاحة حسب الحزمة (batch_id) حتى يستلم المندوب طلبات الزبون من كل المتاجر معاً
+  const groupedAvailable = useMemo(() => {
+    const groups = {};
+    availableOrders.forEach((o) => {
+      const key = o.batch_id || o.id;
+      if (!groups[key]) {
+        groups[key] = {
+          groupKey: key,
+          batchId: o.batch_id,
+          orders: [],
+          customerName: o.profiles?.full_name,
+          zoneName: o.zones?.name,
+          address: o.delivery_address,
+          currency: o.cities?.currency || '',
+          totalSubtotal: 0,
+          totalDelivery: 0,
+          grandTotal: 0,
+        };
+      }
+      groups[key].orders.push(o);
+      groups[key].totalSubtotal += Number(o.subtotal || 0);
+      groups[key].totalDelivery += Number(o.delivery_fee || 0);
+      groups[key].grandTotal += Number(o.total_amount || 0);
+    });
+    return Object.values(groups);
+  }, [availableOrders]);
+
+  // تجميع مهام المندوب الجارية حسب الحزمة (batch_id)
+  const groupedActive = useMemo(() => {
+    const active = myOrders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled');
+    const groups = {};
+    active.forEach((o) => {
+      const key = o.batch_id || o.id;
+      if (!groups[key]) {
+        groups[key] = {
+          groupKey: key,
+          orders: [],
+          customerId: o.customer_id,
+          customerName: o.profiles?.full_name,
+          customerPhone: o.customer_phone,
+          zoneName: o.zones?.name,
+          address: o.delivery_address,
+          notes: o.notes,
+          lat: o.lat,
+          lng: o.lng,
+          currency: o.cities?.currency || '',
+          totalSubtotal: 0,
+          grandTotal: 0,
+        };
+      }
+      groups[key].orders.push(o);
+      groups[key].totalSubtotal += Number(o.subtotal || 0);
+      groups[key].grandTotal += Number(o.total_amount || 0);
+    });
+    return Object.values(groups);
+  }, [myOrders]);
+
   if (!profile.is_approved) {
     return (
       <div className="max-w-md mx-auto mt-10 p-6 bg-amber-50 border border-amber-200 rounded-2xl text-center space-y-2">
@@ -62,28 +118,33 @@ export default function DriverDashboard({ profile }) {
     );
   }
 
-  const acceptOrder = async (order) => {
+  const acceptGroup = async (group) => {
+    const ids = group.orders.map((o) => o.id);
     const { error } = await supabase
       .from('orders')
       .update({ driver_id: profile.id })
-      .eq('id', order.id)
+      .in('id', ids)
       .is('driver_id', null);
 
     if (error) return alert('عذراً، تم أخذ هذا الطلب من قبل مندوب آخر.');
 
     await supabase.from('notifications').insert({
-      user_id: order.customer_id,
-      title: `تم تعيين مندوب لطلبك #${order.order_number}`,
-      message: `المندوب ${profile.full_name} في طريقه إلى متجر ${order.stores?.name} لاستلام طلبك.`,
+      user_id: group.orders[0].customer_id,
+      title: `تم تعيين مندوب لطلباتك!`,
+      message: `المندوب ${profile.full_name} بدأ جولة استلام طلباتك من المتاجر.`,
       type: 'order',
-      related_id: order.id,
+      related_id: group.orders[0].id,
     });
 
     setActiveTab('my_orders');
     loadDriverOrders();
   };
 
-  const confirmPickupFromStore = async (order) => {
+  const toggleItemCheck = (itemId) => {
+    setCheckedItems((prev) => ({ ...prev, [itemId]: !prev[itemId] }));
+  };
+
+  const confirmStorePickup = async (order) => {
     await supabase
       .from('orders')
       .update({ status: 'picked_up', store_paid_by_driver: true })
@@ -91,8 +152,8 @@ export default function DriverDashboard({ profile }) {
 
     await supabase.from('notifications').insert({
       user_id: order.customer_id,
-      title: `طلبك #${order.order_number} في الطريق إليك!`,
-      message: `استلم المندوب طلبك من ${order.stores?.name} وهو متوجه لموقعك الآن.`,
+      title: `تم استلام طلبك #${order.order_number} من ${order.stores?.name}`,
+      message: `المندوب حاسب المتجر واستلم الأصناف بنجاح.`,
       type: 'order',
       related_id: order.id,
     });
@@ -100,24 +161,21 @@ export default function DriverDashboard({ profile }) {
     loadDriverOrders();
   };
 
-  const confirmDelivered = async (order) => {
-    await supabase
-      .from('orders')
-      .update({ status: 'delivered' })
-      .eq('id', order.id);
+  const confirmAllDelivered = async (group) => {
+    const ids = group.orders.map((o) => o.id);
+    await supabase.from('orders').update({ status: 'delivered' }).in('id', ids);
 
     await supabase.from('notifications').insert({
-      user_id: order.customer_id,
-      title: `تم توصيل طلبك #${order.order_number} بنجاح`,
+      user_id: group.customerId,
+      title: `تم توصيل جميع طلباتك بنجاح!`,
       message: 'شكراً لاستخدامك تطبيق طلباتك! نتمنى لك يوماً سعيداً.',
       type: 'order',
-      related_id: order.id,
+      related_id: ids[0],
     });
 
     loadDriverOrders();
   };
 
-  const activeDeliveries = myOrders.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled');
   const completedDeliveries = myOrders.filter((o) => o.status === 'delivered');
   const totalEarnings = completedDeliveries.reduce((acc, o) => acc + Number(o.delivery_fee || 0), 0);
 
@@ -139,13 +197,13 @@ export default function DriverDashboard({ profile }) {
             onClick={() => setActiveTab('available')}
             className={`px-3 py-2 rounded-xl text-xs font-bold ${activeTab === 'available' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
           >
-            طلبات متاحة ({availableOrders.length})
+            طلبات متاحة ({groupedAvailable.length})
           </button>
           <button
             onClick={() => setActiveTab('my_orders')}
             className={`px-3 py-2 rounded-xl text-xs font-bold ${activeTab === 'my_orders' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
           >
-            مهامي الحالية ({activeDeliveries.length})
+            مهامي الحالية ({groupedActive.length})
           </button>
           <button
             onClick={() => setActiveTab('history')}
@@ -160,23 +218,33 @@ export default function DriverDashboard({ profile }) {
         <div className="text-center p-8 text-xs text-gray-400">جاري تحديث الطلبات...</div>
       ) : activeTab === 'available' ? (
         <div className="space-y-3">
-          {availableOrders.length === 0 ? (
+          {groupedAvailable.length === 0 ? (
             <div className="bg-white p-8 rounded-2xl text-center text-xs text-gray-400 border">لا توجد طلبات جاهزة للتوصيل حالياً</div>
           ) : (
-            availableOrders.map((o) => (
-              <div key={o.id} className="bg-white p-4 rounded-2xl border shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-extrabold text-sm text-gray-900">طلب #{o.order_number} • {o.stores?.name}</span>
+            groupedAvailable.map((grp) => (
+              <div key={grp.groupKey} className="bg-white p-4 rounded-2xl border shadow-sm space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-sm text-gray-900">زبون: {grp.customerName}</span>
+                    {grp.orders.length > 1 && (
+                      <span className="bg-purple-100 text-purple-800 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold flex items-center gap-1">
+                        <Layers className="w-3 h-3" /> مجمّع من {grp.orders.length} متاجر
+                      </span>
+                    )}
+                  </div>
                   <span className="bg-emerald-50 text-emerald-700 px-3 py-1 rounded-full text-xs font-extrabold">
-                    أجرة التوصيل: {o.delivery_fee} {o.cities?.currency}
+                    أجرة التوصيل: {grp.totalDelivery} {grp.currency}
                   </span>
                 </div>
+
                 <div className="text-xs text-gray-600 space-y-1">
-                  <div><b>المنطقة:</b> {o.zones?.name || 'غير محدد'} — {o.delivery_address}</div>
-                  <div><b>تدفع للمتجر نقداً:</b> {o.subtotal} {o.cities?.currency} | <b>تقبض من الزبون:</b> {o.total_amount} {o.cities?.currency}</div>
+                  <div><b>المتاجر المطلوبة:</b> {grp.orders.map((o) => o.stores?.name).join(' + ')}</div>
+                  <div><b>العنوان:</b> {grp.zoneName || ''} — {grp.address}</div>
+                  <div><b>رأس المال المطلوب لمحاسبة المتاجر:</b> {grp.totalSubtotal} {grp.currency} | <b>تقبض من الزبون:</b> {grp.grandTotal} {grp.currency}</div>
                 </div>
+
                 <button
-                  onClick={() => acceptOrder(o)}
+                  onClick={() => acceptGroup(grp)}
                   className="w-full bg-emerald-600 text-white font-bold py-2.5 rounded-xl text-xs hover:bg-emerald-700 transition"
                 >
                   قبول مهمة التوصيل الآن
@@ -187,63 +255,106 @@ export default function DriverDashboard({ profile }) {
         </div>
       ) : activeTab === 'my_orders' ? (
         <div className="space-y-4">
-          {activeDeliveries.length === 0 ? (
+          {groupedActive.length === 0 ? (
             <div className="bg-white p-8 rounded-2xl text-center text-xs text-gray-400 border">ليس لديك مهام توصيل جارية حالياً</div>
           ) : (
-            activeDeliveries.map((o) => (
-              <div key={o.id} className="bg-white p-5 rounded-2xl border shadow-sm space-y-4">
-                <div className="flex items-center justify-between border-b pb-3">
-                  <div>
-                    <div className="font-extrabold text-base text-gray-900">طلب #{o.order_number} من {o.stores?.name}</div>
-                    <div className="text-xs text-gray-500">الزبون: {o.profiles?.full_name}</div>
+            groupedActive.map((grp) => {
+              const allPickedUp = grp.orders.every((o) => o.status === 'picked_up');
+              return (
+                <div key={grp.groupKey} className="bg-white p-5 rounded-2xl border shadow-sm space-y-4">
+                  <div className="flex items-center justify-between border-b pb-3">
+                    <div>
+                      <div className="font-extrabold text-base text-gray-900">الزبون: {grp.customerName}</div>
+                      <div className="text-xs text-gray-500">عدد المتاجر في هذه الجولة: {grp.orders.length}</div>
+                    </div>
+                    <a
+                      href={`tel:${grp.customerPhone}`}
+                      className="bg-blue-50 text-blue-700 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1"
+                    >
+                      <Phone className="w-4 h-4" /> اتصال ({grp.customerPhone})
+                    </a>
                   </div>
-                  <a
-                    href={`tel:${o.customer_phone}`}
-                    className="bg-blue-50 text-blue-700 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1"
-                  >
-                    <Phone className="w-4 h-4" /> اتصال ({o.customer_phone})
-                  </a>
-                </div>
 
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="bg-amber-50 p-3 rounded-xl border border-amber-100">
-                    <div className="text-amber-700">1. تدفع للمتجر نقداً:</div>
-                    <div className="text-base font-extrabold text-amber-900 mt-0.5">{o.subtotal} {o.cities?.currency}</div>
+                  {/* قائمة التحقق لكل متجر على حدة حتى لا ينسى المندوب أي صنف */}
+                  <div className="space-y-3">
+                    <div className="text-xs font-extrabold text-gray-700">قائمة التجميع والمحاسبة (أشّر على كل صنف عند استلامه):</div>
+                    {grp.orders.map((ord, index) => (
+                      <div key={ord.id} className={`p-3.5 rounded-2xl border space-y-2.5 ${ord.status === 'picked_up' ? 'bg-emerald-50/40 border-emerald-200' : 'bg-amber-50/40 border-amber-200'}`}>
+                        <div className="flex items-center justify-between">
+                          <span className="font-extrabold text-xs text-gray-900">
+                            {index + 1}. متجر: {ord.stores?.name} (طلب #{ord.order_number})
+                          </span>
+                          <span className="text-xs font-extrabold text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-lg">
+                            ادفع للمتجر: {ord.subtotal} {grp.currency}
+                          </span>
+                        </div>
+
+                        <div className="divide-y divide-gray-200/60 bg-white rounded-xl p-2 border border-gray-100">
+                          {ord.order_items?.map((item) => {
+                            const isChecked = !!checkedItems[item.id] || ord.status === 'picked_up';
+                            return (
+                              <div
+                                key={item.id}
+                                onClick={() => ord.status !== 'picked_up' && toggleItemCheck(item.id)}
+                                className="py-1.5 px-1 flex items-center justify-between text-xs cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2">
+                                  {isChecked ? (
+                                    <CheckSquare className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                                  ) : (
+                                    <Square className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                                  )}
+                                  <span className={isChecked ? 'line-through text-gray-400' : 'font-bold text-gray-800'}>
+                                    {item.quantity}x {item.product_name}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-gray-500">{item.unit_price * item.quantity}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {ord.status === 'ready' ? (
+                          <button
+                            onClick={() => confirmStorePickup(ord)}
+                            className="w-full bg-amber-600 text-white font-bold py-2 rounded-xl text-xs flex items-center justify-center gap-1 hover:bg-amber-700"
+                          >
+                            <PackageCheck className="w-4 h-4" /> تم استلام أصناف {ord.stores?.name} ومحاسبته نقداً
+                          </button>
+                        ) : (
+                          <div className="text-center text-xs font-bold text-emerald-700 py-1">
+                            ✔ تم الاستلام ومحاسبة المتجر بنجاح
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                  <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-100">
-                    <div className="text-emerald-700">2. تقبض من الزبون عند التوصيل:</div>
-                    <div className="text-base font-extrabold text-emerald-900 mt-0.5">{o.total_amount} {o.cities?.currency}</div>
+
+                  <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-800">المبلغ الإجمالي المطلوب تحصيله من الزبون:</span>
+                    <span className="text-base font-extrabold text-emerald-950">{grp.grandTotal} {grp.currency}</span>
                   </div>
+
+                  <div className="text-xs text-gray-700 bg-gray-50 p-3 rounded-xl">
+                    <b>عنوان التوصيل:</b> {grp.zoneName} - {grp.address}
+                    {grp.notes && <div className="text-amber-700 mt-1"><b>ملاحظات:</b> {grp.notes}</div>}
+                  </div>
+
+                  {grp.lat && grp.lng && (
+                    <MapPicker position={{ lat: grp.lat, lng: grp.lng }} readOnly={true} />
+                  )}
+
+                  {allPickedUp && (
+                    <button
+                      onClick={() => confirmAllDelivered(grp)}
+                      className="w-full bg-emerald-600 text-white font-extrabold py-3.5 rounded-xl text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-700 shadow-lg"
+                    >
+                      <CheckCircle className="w-4 h-4" /> تم تسليم جميع الطلبات وقبض {grp.grandTotal} {grp.currency} من الزبون
+                    </button>
+                  )}
                 </div>
-
-                <div className="text-xs text-gray-700 bg-gray-50 p-3 rounded-xl">
-                  <b>العنوان:</b> {o.zones?.name} - {o.delivery_address}
-                  {o.notes && <div className="text-amber-700 mt-1"><b>ملاحظات:</b> {o.notes}</div>}
-                </div>
-
-                {o.lat && o.lng && (
-                  <MapPicker position={{ lat: o.lat, lng: o.lng }} readOnly={true} />
-                )}
-
-                {o.status === 'ready' && (
-                  <button
-                    onClick={() => confirmPickupFromStore(o)}
-                    className="w-full bg-amber-600 text-white font-bold py-3 rounded-xl text-xs flex items-center justify-center gap-1.5 hover:bg-amber-700"
-                  >
-                    <PackageCheck className="w-4 h-4" /> تم استلام الطلب ومحاسبة المتجر نقداً
-                  </button>
-                )}
-
-                {o.status === 'picked_up' && (
-                  <button
-                    onClick={() => confirmDelivered(o)}
-                    className="w-full bg-emerald-600 text-white font-bold py-3 rounded-xl text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-700"
-                  >
-                    <CheckCircle className="w-4 h-4" /> تم تسليم الطلب وقبض المبلغ من الزبون
-                  </button>
-                )}
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       ) : (
