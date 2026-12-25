@@ -572,27 +572,85 @@ export default function CustomerApp({ profile, onRequireAuth }) {
       )}
 
       {/* زر السلة العائم */}
-      {cart.length > 0 && !showCheckout && (
+      {cart.length > 0 && !showCart && !showCheckout && (
         <div className="fixed bottom-4 left-3 right-3 max-w-4xl mx-auto z-30">
           <button
-            onClick={handleOpenCheckout}
+            onClick={() => setShowCart(true)}
             className="w-full bg-emerald-600 text-white p-3.5 rounded-2xl shadow-xl flex items-center justify-between font-extrabold text-xs sm:text-sm hover:bg-emerald-700 transition"
           >
             <span className="flex items-center gap-2">
               <ShoppingBag className="w-4 h-4" />
-              {profile ? `إتمام الطلب (${cart.reduce((a, b) => a + b.quantity, 0)} أصناف)` : 'سجّل برقمك لإتمام الطلب'}
+              عرض سلة المشتريات ({cart.reduce((a, b) => a + b.quantity, 0)} أصناف من {cartGroupedByStore.length} متاجر)
             </span>
-            <span>{subtotal} {currentStoreObj?.cities?.currency}</span>
+            <span>{subtotal} {currentCurrency}</span>
           </button>
         </div>
       )}
 
-      {/* نافذة إتمام الطلب والخريطة */}
+      {showCart && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[85vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="font-extrabold text-sm flex items-center gap-1.5">
+                <ShoppingBag className="w-4 h-4 text-emerald-600" /> سلة المشتريات
+              </h3>
+              <button onClick={() => setShowCart(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
+            </div>
+
+            <div className="space-y-2.5">
+              {cartGroupedByStore.map((grp) => (
+                <div key={grp.storeId} className="bg-gray-50 p-3 rounded-2xl border border-gray-100 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-emerald-800 border-b border-gray-200 pb-1">
+                    <span>متجر: {grp.storeName}</span>
+                    <span>{grp.storeSubtotal} {currentCurrency}</span>
+                  </div>
+                  {grp.items.map((item) => (
+                    <div key={item.id} className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-gray-800">{item.name}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-gray-600">{item.price * item.quantity}</span>
+                        <div className="flex items-center gap-1.5 bg-white border px-2 py-0.5 rounded-lg">
+                          <button type="button" onClick={() => updateQty(item.id, -1)} className="text-red-500 font-bold">-</button>
+                          <span className="font-extrabold">{item.quantity}</span>
+                          <button type="button" onClick={() => updateQty(item.id, 1)} className="text-emerald-600 font-bold">+</button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-emerald-50 p-3 rounded-xl flex justify-between items-center text-xs font-extrabold text-emerald-900">
+              <span>إجمالي قيمة الأصناف:</span>
+              <span>{subtotal} {currentCurrency}</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowCart(false)}
+                className="py-3 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
+              >
+                + إضافة أصناف أخرى
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowCart(false); handleOpenCheckout(); }}
+                className="py-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700"
+              >
+                {profile ? "المتابعة لإتمام الطلب" : "سجّل برقمك للتأكيد"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showCheckout && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-extrabold text-sm">إتمام الطلب (الدفع نقداً عند الاستلام)</h3>
+              <h3 className="font-extrabold text-sm">مراجعة السلة وإتمام الطلب</h3>
               <button onClick={() => setShowCheckout(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
             </div>
 
@@ -608,7 +666,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                   <option value="">-- اختر المنطقة لتحديد أجرة التوصيل --</option>
                   {zones.map((z) => (
                     <option key={z.id} value={z.id}>
-                      {z.name} (توصيل: {z.delivery_fee} {currentStoreObj?.cities?.currency})
+                      {z.name} (توصيل: {z.delivery_fee} {currentCurrency})
                     </option>
                   ))}
                 </select>
@@ -636,18 +694,18 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
               <input
                 type="text"
-                placeholder="ملاحظات إضافية للمتجر أو المندوب (اختياري)"
+                placeholder="ملاحظات إضافية للمتاجر أو المندوب (اختياري)"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 className="w-full px-3 py-2 border rounded-xl text-sm"
               />
 
-              <div className="bg-gray-50 p-3.5 rounded-2xl space-y-1.5 text-xs">
-                <div className="flex justify-between"><span>قيمة الأصناف:</span><b>{subtotal} {currentStoreObj?.cities?.currency}</b></div>
-                <div className="flex justify-between"><span>أجرة التوصيل:</span><b>{deliveryFee} {currentStoreObj?.cities?.currency}</b></div>
-                <div className="flex justify-between text-sm font-extrabold text-emerald-700 pt-1.5 border-t">
+              <div className="bg-emerald-50/70 p-3.5 rounded-2xl space-y-1.5 text-xs border border-emerald-100">
+                <div className="flex justify-between"><span>قيمة الأصناف ({cartGroupedByStore.length} متاجر):</span><b>{subtotal} {currentCurrency}</b></div>
+                <div className="flex justify-between"><span>أجرة التوصيل:</span><b>{deliveryFee} {currentCurrency}</b></div>
+                <div className="flex justify-between text-sm font-extrabold text-emerald-800 pt-1.5 border-t border-emerald-200">
                   <span>المجموع الكلي (نقداً عند التسليم):</span>
-                  <span>{totalAmount} {currentStoreObj?.cities?.currency}</span>
+                  <span>{totalAmount} {currentCurrency}</span>
                 </div>
               </div>
 
@@ -656,7 +714,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                 disabled={submitting}
                 className="w-full bg-emerald-600 text-white font-extrabold py-3.5 rounded-2xl text-sm hover:bg-emerald-700 transition"
               >
-                {submitting ? 'جاري إرسال الطلب...' : 'تأكيد وإرسال الطلب الآن'}
+                {submitting ? "جاري إرسال الطلب..." : "تأكيد وإرسال الطلب الآن"}
               </button>
             </form>
           </div>
