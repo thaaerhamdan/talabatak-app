@@ -787,14 +787,13 @@ export default function CustomerApp({ profile }) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">اختر المنطقة / الحي:</label>
+                <label className="block text-xs font-bold mb-1">اختر المنطقة / الحي (اختياري):</label>
                 <select
-                  required
                   value={selectedZoneId}
                   onChange={(e) => setSelectedZoneId(e.target.value)}
                   className="w-full px-3 py-2.5 border rounded-xl text-sm bg-white"
                 >
-                  <option value="">-- اختر المنطقة لتحديد أجرة التوصيل --</option>
+                  <option value="">-- بدون تحديد منطقة (اختياري) --</option>
                   {zones.map((z) => (
                     <option key={z.id} value={z.id}>
                       {z.name} (توصيل: {z.delivery_fee} {currentCurrency})
