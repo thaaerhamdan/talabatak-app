@@ -76,12 +76,12 @@ export default function CustomerApp({ profile }) {
         const initialCity = profile?.city_id && cData.some((c) => c.id === profile.city_id) ? profile.city_id : cData[0].id;
         setSelectedCityId(initialCity);
       }
-      const [sRes, pRes] = await Promise.all([
-        supabase.from('stores').select('*, cities(name, currency)').eq('is_approved', true).order('is_open', { ascending: false }),
-        supabase.from('products').select('*, stores!inner(id, name, city_id, is_open, is_approved, commission_rate, owner_id, cities(currency))').eq('is_available', true).eq('stores.is_approved', true),
-      ]);
-      if (sRes.data) setStores(sRes.data);
-      if (pRes.data) setAllCityProducts(pRes.data);
+      const { data: sData } = await supabase
+        .from('stores')
+        .select('*, cities(name, currency)')
+        .eq('is_approved', true)
+        .order('is_open', { ascending: false });
+      if (sData) setStores(sData);
     };
     init();
   }, [profile]);
@@ -96,17 +96,33 @@ export default function CustomerApp({ profile }) {
     });
   }, [selectedCityId]);
 
-  const smartPriceComparison = useMemo(() => {
-    const q = normalizeArabic(searchQuery);
-    if (q.length < 2) return null;
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setAllCityProducts([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      let query = supabase
+        .from('products')
+        .select('*, stores!inner(id, name, city_id, is_open, is_approved, commission_rate, owner_id, cities(currency))')
+        .eq('is_available', true)
+        .eq('stores.is_approved', true)
+        .ilike('name', `%${q}%`)
+        .order('price', { ascending: true })
+        .limit(20);
+      if (selectedCityId) {
+        query = query.eq('stores.city_id', selectedCityId);
+      }
+      const { data } = await query;
+      if (data) setAllCityProducts(data);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery, selectedCityId]);
 
-    const matching = allCityProducts
-      .filter((p) => {
-        const matchCity = !selectedCityId || p.stores?.city_id === selectedCityId;
-        const matchName = normalizeArabic(p.name).includes(q) || normalizeArabic(p.description || '').includes(q);
-        return matchCity && matchName;
-      })
-      .sort((a, b) => Number(a.price) - Number(b.price));
+  const smartPriceComparison = useMemo(() => {
+    if (searchQuery.trim().length < 2 || allCityProducts.length === 0) return null;
+    const matching = [...allCityProducts].sort((a, b) => Number(a.price) - Number(b.price));
 
     if (matching.length === 0) return null;
 
