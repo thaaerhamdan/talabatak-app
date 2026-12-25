@@ -119,14 +119,22 @@ export default function DriverDashboard({ profile }) {
   }
 
   const acceptGroup = async (group) => {
+    if (groupedActive.length > 0) {
+      return alert('لا يمكنك قبول طلب جديد قبل إتمام وتسليم طلبك الحالي!');
+    }
+
     const ids = group.orders.map((o) => o.id);
-    const { error } = await supabase
+    const { data: updatedRows, error } = await supabase
       .from('orders')
       .update({ driver_id: profile.id })
       .in('id', ids)
-      .is('driver_id', null);
+      .is('driver_id', null)
+      .select();
 
-    if (error) return alert('عذراً، تم أخذ هذا الطلب من قبل مندوب آخر.');
+    if (error || !updatedRows || updatedRows.length === 0) {
+      loadDriverOrders();
+      return alert('عذراً، تم استلام هذا الطلب للتو من قبل مندوب آخر.');
+    }
 
     await supabase.from('notifications').insert({
       user_id: group.orders[0].customer_id,
@@ -218,6 +226,11 @@ export default function DriverDashboard({ profile }) {
         <div className="text-center p-8 text-xs text-gray-400">جاري تحديث الطلبات...</div>
       ) : activeTab === 'available' ? (
         <div className="space-y-3">
+          {groupedActive.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 p-3.5 rounded-2xl text-xs font-extrabold text-center">
+              تنبيه: لديك مهمة توصيل جارية حالياً. يجب الضغط على "تم تسليم الطلب" أولاً لتتمكن من قبول طلب جديد.
+            </div>
+          )}
           {groupedAvailable.length === 0 ? (
             <div className="bg-white p-8 rounded-2xl text-center text-xs text-gray-400 border">لا توجد طلبات جاهزة للتوصيل حالياً</div>
           ) : (
@@ -245,9 +258,14 @@ export default function DriverDashboard({ profile }) {
 
                 <button
                   onClick={() => acceptGroup(grp)}
-                  className="w-full bg-emerald-600 text-white font-bold py-2.5 rounded-xl text-xs hover:bg-emerald-700 transition"
+                  disabled={groupedActive.length > 0}
+                  className={`w-full font-bold py-2.5 rounded-xl text-xs transition ${
+                    groupedActive.length > 0
+                      ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                      : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  }`}
                 >
-                  قبول مهمة التوصيل الآن
+                  {groupedActive.length > 0 ? 'أكمل تسليم طلبك الحالي أولاً' : 'قبول مهمة التوصيل الآن'}
                 </button>
               </div>
             ))
