@@ -39,6 +39,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
   // السلة وإتمام الطلب
   const [cart, setCart] = useState([]);
+  const [showCart, setShowCart] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
   const [selectedZoneId, setSelectedZoneId] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
