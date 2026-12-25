@@ -9,9 +9,17 @@
     <meta name="keywords" content="طلباتك, توصيل طلبات, مطاعم, بقالة, صيدلية, كفر شمس, Talabatak" />
     <meta name="theme-color" content="#059669" />
     <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   </head>
   <body class="bg-gray-50 text-gray-900 font-sans antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        });
+      }
+    </script>
   </body>
 </html>

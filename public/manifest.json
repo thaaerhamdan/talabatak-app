@@ -1,0 +1,22 @@
+{
+  "id": "com.talabatak.delivery",
+  "name": "طلباتك - Talabatak",
+  "short_name": "طلباتك",
+  "description": "منصة طلباتك للتوصيل السريع من المطاعم والبقالة والصيدليات والتوصيل الخاص.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#059669",
+  "dir": "rtl",
+  "lang": "ar",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
