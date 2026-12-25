@@ -35,7 +35,20 @@ export default function CustomerApp({ profile }) {
   const [products, setProducts] = useState([]);
   const [gallery, setGallery] = useState([]);
 
-  const [cart, setCart] = useState([]);
+  const [cart, setCart] = useState(() => {
+    try {
+      const saved = localStorage.getItem("talabatak_cart");
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("talabatak_cart", JSON.stringify(cart));
+    } catch (e) {}
+  }, [cart]);
   const [showCart, setShowCart] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
 
@@ -675,7 +688,18 @@ export default function CustomerApp({ profile }) {
               <h3 className="font-extrabold text-sm flex items-center gap-1.5">
                 <ShoppingBag className="w-4 h-4 text-emerald-600" /> سلة المشتريات ({totalItemsCount})
               </h3>
-              <button type="button" onClick={() => setShowCart(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
+              <div className="flex items-center gap-3">
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { if (confirm("هل تريد إفراغ سلة المشتريات؟")) setCart([]); }}
+                    className="text-xs text-red-600 font-bold hover:underline"
+                  >
+                    إفراغ السلة
+                  </button>
+                )}
+                <button type="button" onClick={() => setShowCart(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
+              </div>
             </div>
 
             {cart.length === 0 ? (
