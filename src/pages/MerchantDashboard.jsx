@@ -322,7 +322,7 @@ export default function MerchantDashboard({ profile }) {
                 orders.map((o) => (
                   <div key={o.id} className="bg-white p-4 rounded-2xl border shadow-sm space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-extrabold text-sm">طلب #{o.order_number} • {o.profiles?.full_name}</span>
+                      <span className="font-extrabold text-sm">طلب #{o.order_number} • {o.customer_name || o.profiles?.full_name || "زبون"}</span>
                       <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700">
                         المطلوب من المندوب: {o.subtotal} {store.cities?.currency}
                       </span>

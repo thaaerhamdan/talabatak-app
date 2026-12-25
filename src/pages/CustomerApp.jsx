@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import MapPicker from '../components/MapPicker';
-import { Search, ShoppingBag, Store, Image as ImageIcon, Plus, Minus, ArrowRight, MapPin, Sparkles, TrendingDown } from 'lucide-react';
+import { Search, ShoppingBag, Store, Image as ImageIcon, Plus, Minus, ArrowRight, MapPin, Sparkles, TrendingDown, ShoppingCart } from 'lucide-react';
 
 const CATEGORIES = [
   { id: 'all', label: 'الكل' },
@@ -21,7 +21,7 @@ function normalizeArabic(text = '') {
     .trim();
 }
 
-export default function CustomerApp({ profile, onRequireAuth }) {
+export default function CustomerApp({ profile }) {
   const [cities, setCities] = useState([]);
   const [selectedCityId, setSelectedCityId] = useState('');
   const [zones, setZones] = useState([]);
@@ -38,9 +38,11 @@ export default function CustomerApp({ profile, onRequireAuth }) {
   const [cart, setCart] = useState([]);
   const [showCart, setShowCart] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
+
   const [selectedZoneId, setSelectedZoneId] = useState('');
+  const [customerName, setCustomerName] = useState(profile?.full_name || localStorage.getItem('talabatak_name') || '');
+  const [customerPhone, setCustomerPhone] = useState(profile?.phone || localStorage.getItem('talabatak_phone') || '');
   const [deliveryAddress, setDeliveryAddress] = useState('');
-  const [customerPhone, setCustomerPhone] = useState(profile?.phone || '');
   const [notes, setNotes] = useState('');
   const [mapPos, setMapPos] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -50,6 +52,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
   useEffect(() => {
     if (profile?.phone) setCustomerPhone(profile.phone);
+    if (profile?.full_name) setCustomerName(profile.full_name);
   }, [profile]);
 
   useEffect(() => {
@@ -109,17 +112,29 @@ export default function CustomerApp({ profile, onRequireAuth }) {
   }, [searchQuery, allCityProducts, selectedCityId]);
 
   const loadMyOrders = async () => {
-    if (!profile) return;
-    const { data } = await supabase
+    const savedPhone = customerPhone || localStorage.getItem('talabatak_phone');
+    if (!profile && !savedPhone) {
+      setMyOrders([]);
+      return;
+    }
+
+    let query = supabase
       .from('orders')
       .select('*, stores(name), cities(currency), order_items(*)')
-      .eq('customer_id', profile.id)
       .order('created_at', { ascending: false });
+
+    if (profile?.id) {
+      query = query.eq('customer_id', profile.id);
+    } else {
+      query = query.eq('customer_phone', savedPhone);
+    }
+
+    const { data } = await query;
     if (data) setMyOrders(data);
   };
 
   useEffect(() => {
-    if (viewMode === 'orders' && profile) loadMyOrders();
+    if (viewMode === 'orders') loadMyOrders();
   }, [viewMode, profile]);
 
   const openStore = async (store) => {
@@ -169,22 +184,6 @@ export default function CustomerApp({ profile, onRequireAuth }) {
     );
   };
 
-  const handleOpenCheckout = () => {
-    if (!profile) {
-      if (onRequireAuth) onRequireAuth();
-      return;
-    }
-    setShowCheckout(true);
-  };
-
-  const handleOpenOrders = () => {
-    if (!profile) {
-      if (onRequireAuth) onRequireAuth();
-      return;
-    }
-    setViewMode('orders');
-  };
-
   const cartGroupedByStore = useMemo(() => {
     const groups = {};
     cart.forEach((item) => {
@@ -205,6 +204,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
     return Object.values(groups);
   }, [cart, stores]);
 
+  const totalItemsCount = cart.reduce((a, b) => a + b.quantity, 0);
   const subtotal = cart.reduce((acc, i) => acc + Number(i.price || 0) * Number(i.quantity || 1), 0);
   const selectedZone = zones.find((z) => z.id === selectedZoneId);
   const baseDeliveryFee = Number(selectedZone?.delivery_fee || 0);
@@ -215,15 +215,22 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
-    if (!profile) return handleOpenCheckout();
     if (cart.length === 0) return;
-    if (!deliveryAddress.trim() || !customerPhone.trim()) return alert('يرجى إدخال العنوان ورقم الهاتف.');
+    if (!customerPhone.trim() || !deliveryAddress.trim()) {
+      return alert('يرجى إدخال رقم الهاتف والعنوان لإتمام الطلب.');
+    }
+
+    const finalName = customerName.trim() || 'زبون طلباتك';
+    const finalPhone = customerPhone.trim();
+    localStorage.setItem('talabatak_name', finalName);
+    localStorage.setItem('talabatak_phone', finalPhone);
 
     setSubmitting(true);
     try {
-      const batchId = typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+      const batchId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
       const storeGroups = cartGroupedByStore;
 
@@ -237,12 +244,13 @@ export default function CustomerApp({ profile, onRequireAuth }) {
           .from('orders')
           .insert({
             batch_id: batchId,
-            customer_id: profile.id,
+            customer_id: profile?.id || null,
+            customer_name: finalName,
             store_id: grp.storeId,
             city_id: st?.city_id || selectedCityId || null,
             zone_id: selectedZoneId || null,
             delivery_address: deliveryAddress,
-            customer_phone: customerPhone,
+            customer_phone: finalPhone,
             lat: mapPos?.lat || null,
             lng: mapPos?.lng || null,
             subtotal: grp.storeSubtotal,
@@ -269,7 +277,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
           await supabase.from('notifications').insert({
             user_id: st.owner_id,
             title: `طلب جديد #${order.order_number}!`,
-            message: `لديك طلب جديد بقيمة ${grp.storeSubtotal} ${currentCurrency} من ${profile.full_name}`,
+            message: `لديك طلب جديد بقيمة ${grp.storeSubtotal} ${currentCurrency} من ${finalName} (${finalPhone})`,
             type: 'order',
             related_id: order.id,
           });
@@ -280,7 +288,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
       setShowCheckout(false);
       setActiveStore(null);
       setViewMode('orders');
-      alert('تم إرسال طلبك بنجاح! يمكنك متابعة حالته الآن.');
+      alert('تم إرسال طلبك بنجاح! سيتواصل معك المندوب فور تجهيز الطلب.');
     } catch (err) {
       alert('حدث خطأ أثناء إرسال الطلب: ' + err.message);
     } finally {
@@ -309,6 +317,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
   return (
     <div className="max-w-5xl mx-auto px-3 py-3 pb-24 space-y-3">
+      {/* شريط المدينة وسلة المشتريات وطلباتي */}
       <div className="bg-white px-3 py-2 rounded-2xl border border-gray-100 shadow-sm flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <MapPin className="w-4 h-4 text-emerald-600 flex-shrink-0" />
@@ -324,7 +333,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
           </select>
         </div>
 
-        <div className="flex gap-1.5">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => { setViewMode('browse'); setActiveStore(null); }}
@@ -334,19 +343,52 @@ export default function CustomerApp({ profile, onRequireAuth }) {
           </button>
           <button
             type="button"
-            onClick={handleOpenOrders}
+            onClick={() => setViewMode('orders')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${viewMode === 'orders' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
           >
             طلباتي
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCart(true)}
+            className="relative px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1 hover:bg-amber-100 transition"
+          >
+            <ShoppingCart className="w-3.5 h-3.5" />
+            <span>السلة</span>
+            {totalItemsCount > 0 && (
+              <span className="bg-emerald-600 text-white text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">
+                {totalItemsCount}
+              </span>
+            )}
           </button>
         </div>
       </div>
 
       {viewMode === 'orders' ? (
         <div className="space-y-3">
-          <h2 className="font-extrabold text-sm text-gray-900">تتبع طلباتي</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-extrabold text-sm text-gray-900">تتبع طلباتي</h2>
+            {!profile && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="tel"
+                  placeholder="أدخل رقم هاتفك لعرض طلباتك"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  className="px-2.5 py-1 border rounded-lg text-xs bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={loadMyOrders}
+                  className="bg-emerald-600 text-white px-2.5 py-1 rounded-lg text-xs font-bold"
+                >
+                  بحث
+                </button>
+              </div>
+            )}
+          </div>
           {myOrders.length === 0 ? (
-            <div className="bg-white p-8 rounded-2xl text-center text-xs text-gray-400 border">لم تقم بأي طلبات حتى الآن</div>
+            <div className="bg-white p-8 rounded-2xl text-center text-xs text-gray-400 border">لا توجد طلبات مسجلة لهذا الرقم حالياً</div>
           ) : (
             myOrders.map((o) => (
               <div key={o.id} className="bg-white p-4 rounded-2xl border shadow-sm space-y-2.5">
@@ -376,7 +418,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
             onClick={() => setActiveStore(null)}
             className="text-xs font-bold text-gray-600 flex items-center gap-1 hover:text-emerald-600"
           >
-            <ArrowRight className="w-4 h-4" /> العودة للمتاجر
+            <ArrowRight className="w-4 h-4" /> العودة للمتاجر (يمكنك إضافة أصناف من متاجر أخرى لنفس السلة)
           </button>
 
           <div className="bg-white rounded-2xl border overflow-hidden shadow-sm">
@@ -426,7 +468,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                 const inCart = cart.find((i) => i.id === p.id);
                 return (
                   <div key={p.id} className="bg-white p-3 rounded-2xl border border-gray-100 flex items-center justify-between gap-2.5 shadow-sm">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       {p.image_url ? (
                         <img src={p.image_url} alt={p.name} className="w-14 h-14 rounded-xl object-cover flex-shrink-0" />
                       ) : (
@@ -434,8 +476,8 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                           {String(p.name || '').slice(0, 2)}
                         </div>
                       )}
-                      <div>
-                        <h4 className="font-bold text-xs text-gray-900">{p.name}</h4>
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-xs text-gray-900 truncate">{p.name}</h4>
                         {p.description && <p className="text-[11px] text-gray-400 line-clamp-1">{p.description}</p>}
                         <div className="text-xs font-extrabold text-emerald-600 mt-0.5">
                           {p.price} {activeStore.cities?.currency}
@@ -444,18 +486,18 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                     </div>
 
                     {inCart ? (
-                      <div className="flex items-center gap-1.5 bg-emerald-50 px-2 py-1 rounded-xl">
+                      <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-xl flex-shrink-0">
                         <button type="button" onClick={() => updateQty(p.id, 1)} className="p-0.5 text-emerald-700"><Plus className="w-3.5 h-3.5" /></button>
-                        <span className="text-xs font-extrabold">{inCart.quantity}</span>
-                        <button type="button" onClick={() => updateQty(p.id, -1)} className="p-0.5 text-emerald-700"><Minus className="w-3.5 h-3.5" /></button>
+                        <span className="text-xs font-extrabold text-emerald-900">{inCart.quantity}</span>
+                        <button type="button" onClick={() => updateQty(p.id, -1)} className="p-0.5 text-red-600"><Minus className="w-3.5 h-3.5" /></button>
                       </div>
                     ) : (
                       <button
                         type="button"
                         onClick={() => addToCart(p, activeStore)}
-                        className="bg-emerald-600 text-white p-2 rounded-xl hover:bg-emerald-700 transition"
+                        className="bg-emerald-600 text-white px-3 py-2 rounded-xl text-[11px] font-bold hover:bg-emerald-700 transition flex items-center gap-1 flex-shrink-0"
                       >
-                        <Plus className="w-4 h-4" />
+                        <ShoppingCart className="w-3.5 h-3.5" /> إضافة إلى السلة
                       </button>
                     )}
                   </div>
@@ -535,10 +577,9 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                       <button
                         type="button"
                         onClick={() => addToCart(item, item.stores)}
-                        className="bg-emerald-600 text-white p-1.5 rounded-lg hover:bg-emerald-700 transition"
-                        title="أضف للسلة"
+                        className="bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg text-[10px] font-bold hover:bg-emerald-700 transition"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        + للسلة
                       </button>
                     </div>
                   </div>
@@ -609,6 +650,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
         </>
       )}
 
+      {/* الشريط السفلي لفتح سلة المشتريات */}
       {cart.length > 0 && !showCart && !showCheckout && (
         <div className="fixed bottom-4 left-3 right-3 max-w-4xl mx-auto z-30">
           <button
@@ -618,81 +660,108 @@ export default function CustomerApp({ profile, onRequireAuth }) {
           >
             <span className="flex items-center gap-2">
               <ShoppingBag className="w-4 h-4" />
-              عرض سلة المشتريات ({cart.reduce((a, b) => a + b.quantity, 0)} أصناف)
+              عرض سلة المشتريات ({totalItemsCount} أصناف من {cartGroupedByStore.length} متاجر)
             </span>
             <span>{subtotal} {currentCurrency}</span>
           </button>
         </div>
       )}
 
+      {/* نافذة سلة المشتريات */}
       {showCart && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[85vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="font-extrabold text-sm flex items-center gap-1.5">
-                <ShoppingBag className="w-4 h-4 text-emerald-600" /> سلة المشتريات
+                <ShoppingBag className="w-4 h-4 text-emerald-600" /> سلة المشتريات ({totalItemsCount})
               </h3>
               <button type="button" onClick={() => setShowCart(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
             </div>
 
-            <div className="space-y-2.5">
-              {cartGroupedByStore.map((grp) => (
-                <div key={grp.storeId} className="bg-gray-50 p-3 rounded-2xl border border-gray-100 space-y-2">
-                  <div className="flex items-center justify-between text-xs font-extrabold text-emerald-800 border-b border-gray-200 pb-1">
-                    <span>متجر: {grp.storeName}</span>
-                    <span>{grp.storeSubtotal} {currentCurrency}</span>
-                  </div>
-                  {grp.items.map((item) => (
-                    <div key={item.id} className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-gray-800">{item.name}</span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-gray-600">{item.price * item.quantity}</span>
-                        <div className="flex items-center gap-1.5 bg-white border px-2 py-0.5 rounded-lg">
-                          <button type="button" onClick={() => updateQty(item.id, -1)} className="text-red-500 font-bold">-</button>
-                          <span className="font-extrabold">{item.quantity}</span>
-                          <button type="button" onClick={() => updateQty(item.id, 1)} className="text-emerald-600 font-bold">+</button>
-                        </div>
+            {cart.length === 0 ? (
+              <div className="py-10 text-center text-xs text-gray-400">سلة المشتريات فارغة حالياً</div>
+            ) : (
+              <>
+                <div className="space-y-2.5">
+                  {cartGroupedByStore.map((grp) => (
+                    <div key={grp.storeId} className="bg-gray-50 p-3 rounded-2xl border border-gray-100 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-extrabold text-emerald-800 border-b border-gray-200 pb-1">
+                        <span>متجر: {grp.storeName}</span>
+                        <span>{grp.storeSubtotal} {currentCurrency}</span>
                       </div>
+                      {grp.items.map((item) => (
+                        <div key={item.id} className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-gray-800">{item.name}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-gray-600">{item.price * item.quantity}</span>
+                            <div className="flex items-center gap-1.5 bg-white border px-2 py-0.5 rounded-lg">
+                              <button type="button" onClick={() => updateQty(item.id, -1)} className="text-red-500 font-bold">-</button>
+                              <span className="font-extrabold">{item.quantity}</span>
+                              <button type="button" onClick={() => updateQty(item.id, 1)} className="text-emerald-600 font-bold">+</button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>
-              ))}
-            </div>
 
-            <div className="bg-emerald-50 p-3 rounded-xl flex justify-between items-center text-xs font-extrabold text-emerald-900">
-              <span>إجمالي قيمة الأصناف:</span>
-              <span>{subtotal} {currentCurrency}</span>
-            </div>
+                <div className="bg-emerald-50 p-3 rounded-xl flex justify-between items-center text-xs font-extrabold text-emerald-900">
+                  <span>إجمالي قيمة الأصناف:</span>
+                  <span>{subtotal} {currentCurrency}</span>
+                </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowCart(false)}
-                className="py-3 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
-              >
-                + إضافة أصناف أخرى
-              </button>
-              <button
-                type="button"
-                onClick={() => { setShowCart(false); handleOpenCheckout(); }}
-                className="py-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700"
-              >
-                {profile ? 'المتابعة لإتمام الطلب' : 'سجّل برقمك للتأكيد'}
-              </button>
-            </div>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => { setShowCart(false); setActiveStore(null); }}
+                    className="py-3 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
+                  >
+                    + متابعة التسوق
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowCart(false); setShowCheckout(true); }}
+                    className="py-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700"
+                  >
+                    تأكيد الشراء
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
 
+      {/* نافذة تأكيد الشراء المباشر: إدخال الاسم ورقم الهاتف والعنوان والموقع على الخريطة */}
       {showCheckout && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-extrabold text-sm">إتمام الطلب وتحديد العنوان</h3>
+              <h3 className="font-extrabold text-sm">تأكيد الشراء وتحديد رقم الهاتف والموقع</h3>
               <button type="button" onClick={() => setShowCheckout(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
             </div>
 
             <form onSubmit={handlePlaceOrder} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  placeholder="الاسم الكامل"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  className="w-full px-3 py-2.5 border rounded-xl text-sm"
+                />
+                <input
+                  type="tel"
+                  required
+                  placeholder="رقم الهاتف للتواصل (إلزامي)"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  className="w-full px-3 py-2.5 border rounded-xl text-sm"
+                />
+              </div>
+
               <div>
                 <label className="block text-xs font-bold mb-1">اختر المنطقة / الحي:</label>
                 <select
@@ -713,18 +782,9 @@ export default function CustomerApp({ profile, onRequireAuth }) {
               <input
                 type="text"
                 required
-                placeholder="العنوان بالتفصيل (الشارع، البناء، الطابق...)"
+                placeholder="العنوان بالتفصيل (الشارع، البناء، أقرب معلم...)"
                 value={deliveryAddress}
                 onChange={(e) => setDeliveryAddress(e.target.value)}
-                className="w-full px-3 py-2.5 border rounded-xl text-sm"
-              />
-
-              <input
-                type="tel"
-                required
-                placeholder="رقم الهاتف للتواصل"
-                value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
                 className="w-full px-3 py-2.5 border rounded-xl text-sm"
               />
 
@@ -752,7 +812,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                 disabled={submitting}
                 className="w-full bg-emerald-600 text-white font-extrabold py-3.5 rounded-2xl text-sm hover:bg-emerald-700 transition"
               >
-                {submitting ? 'جاري إرسال الطلب...' : 'تأكيد وإرسال الطلب الآن'}
+                {submitting ? 'جاري إرسال الطلب...' : 'إرسال الطلب الآن'}
               </button>
             </form>
           </div>
