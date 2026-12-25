@@ -381,6 +381,12 @@ export default function AdminDashboard({ profile }) {
                   >
                     {u.is_approved ? <><X className="w-3.5 h-3.5" /> إيقاف الحساب</> : <><Check className="w-3.5 h-3.5" /> موافقة وتفعيل</>}
                   </button>
+                      <button
+                        onClick={() => deleteUserPermanently(u)}
+                        className="px-2.5 py-1.5 bg-red-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 hover:bg-red-700"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> حذف
+                      </button>
                 </div>
               ))}
             </div>
@@ -405,6 +411,12 @@ export default function AdminDashboard({ profile }) {
                     >
                       {s.is_approved ? 'إخفاء المتجر' : 'اعتماد المتجر'}
                     </button>
+                      <button
+                        onClick={() => deleteStorePermanently(s)}
+                        className="px-2.5 py-1.5 bg-red-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 hover:bg-red-700"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> حذف
+                      </button>
                   </div>
                 </div>
               ))}
