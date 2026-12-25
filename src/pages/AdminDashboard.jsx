@@ -32,6 +32,7 @@ export default function AdminDashboard({ profile }) {
   });
 
   const loadAllData = async () => {
+    await supabase.rpc("auto_suspend_expired_stores");
     const [cRes, zRes, uRes, sRes, oRes] = await Promise.all([
       supabase.from('cities').select('*').order('created_at', { ascending: false }),
       supabase.from('zones').select('*, cities(name, currency)').order('created_at', { ascending: false }),

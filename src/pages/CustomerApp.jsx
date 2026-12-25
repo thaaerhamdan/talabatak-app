@@ -73,6 +73,7 @@ export default function CustomerApp({ profile }) {
 
   useEffect(() => {
     const init = async () => {
+      await supabase.rpc("auto_suspend_expired_stores");
       const { data: cData } = await supabase.from('cities').select('*').eq('is_active', true);
       if (cData && cData.length > 0) {
         setCities(cData);
