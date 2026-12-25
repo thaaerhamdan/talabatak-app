@@ -6,7 +6,7 @@ import MerchantDashboard from './pages/MerchantDashboard';
 import DriverDashboard from './pages/DriverDashboard';
 import CustomerApp from './pages/CustomerApp';
 import NotificationsBell from './components/NotificationsBell';
-import { ShoppingBag, LogOut, LayoutDashboard, Store, LogIn, X } from 'lucide-react';
+import { ShoppingBag, LogOut, LayoutDashboard, Store, LogIn, X, Smartphone } from 'lucide-react';
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -101,12 +101,22 @@ export default function App() {
 
           <div className="flex items-center gap-2">
             {!session || !profile ? (
-              <button
-                onClick={() => setShowAuthModal(true)}
-                className="text-xs font-bold px-3.5 py-2 rounded-xl bg-emerald-600 text-white flex items-center gap-1.5 hover:bg-emerald-700 transition shadow-sm"
-              >
-                <LogIn className="w-3.5 h-3.5" /> دخول / تسجيل
-              </button>
+              <div className="flex items-center gap-1.5">
+                <a
+                  href="https://github.com/thaaerhamdan/talabatak-app/releases/download/v1.0.0/default.apk"
+                  className="text-[11px] font-bold px-2.5 py-2 rounded-xl bg-gray-900 text-white flex items-center gap-1 hover:bg-gray-800 transition shadow-sm"
+                  title="تحميل تطبيق الأندرويد APK"
+                >
+                  <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>تطبيق APK</span>
+                </a>
+                <button
+                  onClick={() => setShowAuthModal(true)}
+                  className="text-xs font-bold px-3 py-2 rounded-xl bg-emerald-600 text-white flex items-center gap-1 hover:bg-emerald-700 transition shadow-sm"
+                >
+                  <LogIn className="w-3.5 h-3.5" /> دخول
+                </button>
+              </div>
             ) : (
               <>
                 {isAdminOrMod && (
