@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import MapPicker from '../components/MapPicker';
-import { Search, ShoppingBag, Store, Image as ImageIcon, Plus, Minus, ArrowRight, MapPin, LogIn } from 'lucide-react';
+import { Search, ShoppingBag, Store, Image as ImageIcon, Plus, Minus, ArrowRight, MapPin, Sparkles, TrendingDown } from 'lucide-react';
 
 const CATEGORIES = [
   { id: 'all', label: 'الكل' },
@@ -12,11 +12,22 @@ const CATEGORIES = [
   { id: 'gifts', label: 'هدايا' },
 ];
 
+// دالة تطبيع النص العربي للبحث الذكي (توحيد الألف والياء والتاء المربوطة)
+function normalizeArabic(text = '') {
+  return text
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .trim();
+}
+
 export default function CustomerApp({ profile, onRequireAuth }) {
   const [cities, setCities] = useState([]);
   const [selectedCityId, setSelectedCityId] = useState('');
   const [zones, setZones] = useState([]);
   const [stores, setStores] = useState([]);
+  const [allCityProducts, setAllCityProducts] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -52,12 +63,12 @@ export default function CustomerApp({ profile, onRequireAuth }) {
         const initialCity = profile?.city_id && cData.some((c) => c.id === profile.city_id) ? profile.city_id : cData[0].id;
         setSelectedCityId(initialCity);
       }
-      const { data: sData } = await supabase
-        .from('stores')
-        .select('*, cities(name, currency)')
-        .eq('is_approved', true)
-        .order('is_open', { ascending: false });
-      if (sData) setStores(sData);
+      const [sRes, pRes] = await Promise.all([
+        supabase.from('stores').select('*, cities(name, currency)').eq('is_approved', true).order('is_open', { ascending: false }),
+        supabase.from('products').select('*, stores!inner(id, name, city_id, is_open, is_approved, commission_rate, owner_id, cities(currency))').eq('is_available', true).eq('stores.is_approved', true),
+      ]);
+      if (sRes.data) setStores(sRes.data);
+      if (pRes.data) setAllCityProducts(pRes.data);
     };
     init();
   }, [profile]);
@@ -71,6 +82,37 @@ export default function CustomerApp({ profile, onRequireAuth }) {
       }
     });
   }, [selectedCityId]);
+
+  // محرك المساعد الذكي لمقارنة الأسعار عبر المتاجر
+  const smartPriceComparison = useMemo(() => {
+    const q = normalizeArabic(searchQuery);
+    if (q.length < 2) return null;
+
+    const matching = allCityProducts
+      .filter((p) => {
+        const matchCity = !selectedCityId || p.stores?.city_id === selectedCityId;
+        const matchName = normalizeArabic(p.name).includes(q) || normalizeArabic(p.description || '').includes(q);
+        return matchCity && matchName;
+      })
+      .sort((a, b) => Number(a.price) - Number(b.price));
+
+    if (matching.length === 0) return null;
+
+    const lowestPrice = Number(matching[0].price);
+    const highestPrice = Number(matching[matching.length - 1].price);
+    const maxSavings = highestPrice - lowestPrice;
+
+    return {
+      items: matching.map((item) => ({
+        ...item,
+        priceDiff: Number(item.price) - lowestPrice,
+        isCheapest: Number(item.price) === lowestPrice,
+      })),
+      lowestPrice,
+      maxSavings,
+      currency: matching[0].stores?.cities?.currency || '',
+    };
+  }, [searchQuery, allCityProducts, selectedCityId]);
 
   const loadMyOrders = async () => {
     if (!profile) return;
@@ -99,13 +141,16 @@ export default function CustomerApp({ profile, onRequireAuth }) {
     if (gRes.data) setGallery(gRes.data);
   };
 
-  const addToCart = (product) => {
-    if (!activeStore.is_open) return alert('عذراً، هذا المتجر مغلق حالياً.');
-    if (cart.length > 0 && cart[0].store_id !== activeStore.id) {
+  const addToCart = (product, storeOverride = null) => {
+    const targetStore = storeOverride || activeStore;
+    if (!targetStore?.is_open) return alert('عذراً، هذا المتجر مغلق حالياً.');
+    if (cart.length > 0 && cart[0].store_id !== targetStore.id) {
       if (!confirm('تحتوي سلتك على أصناف من متجر آخر. هل تريد إفراغ السلة والبدء من هذا المتجر؟')) return;
+      setActiveStore(targetStore);
       setCart([{ ...product, quantity: 1 }]);
       return;
     }
+    if (!activeStore) setActiveStore(targetStore);
     setCart((prev) => {
       const exists = prev.find((i) => i.id === product.id);
       if (exists) return prev.map((i) => (i.id === product.id ? { ...i, quantity: i.quantity + 1 } : i));
@@ -148,16 +193,17 @@ export default function CustomerApp({ profile, onRequireAuth }) {
     if (cart.length === 0) return;
     if (!deliveryAddress.trim() || !customerPhone.trim()) return alert('يرجى إدخال العنوان ورقم الهاتف.');
 
+    const orderStore = activeStore || stores.find((s) => s.id === cart[0].store_id);
     setSubmitting(true);
     try {
-      const commissionAmount = (subtotal * Number(activeStore.commission_rate || 10)) / 100;
+      const commissionAmount = (subtotal * Number(orderStore?.commission_rate || 10)) / 100;
 
       const { data: order, error } = await supabase
         .from('orders')
         .insert({
           customer_id: profile.id,
-          store_id: activeStore.id,
-          city_id: activeStore.city_id || selectedCityId || null,
+          store_id: orderStore.id,
+          city_id: orderStore.city_id || selectedCityId || null,
           zone_id: selectedZoneId || null,
           delivery_address: deliveryAddress,
           customer_phone: customerPhone,
@@ -184,9 +230,9 @@ export default function CustomerApp({ profile, onRequireAuth }) {
       await supabase.from('order_items').insert(itemsToInsert);
 
       await supabase.from('notifications').insert({
-        user_id: activeStore.owner_id,
+        user_id: orderStore.owner_id,
         title: `طلب جديد #${order.order_number}!`,
-        message: `لديك طلب جديد بقيمة ${subtotal} ${activeStore.cities?.currency || ''} من ${profile.full_name}`,
+        message: `لديك طلب جديد بقيمة ${subtotal} ${orderStore.cities?.currency || ''} من ${profile.full_name}`,
         type: 'order',
         related_id: order.id,
       });
@@ -206,7 +252,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
   const filteredStores = stores.filter((s) => {
     const matchCity = !selectedCityId || s.city_id === selectedCityId;
     const matchCat = selectedCategory === 'all' || s.category === selectedCategory;
-    const matchSearch = s.name.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchSearch = normalizeArabic(s.name).includes(normalizeArabic(searchQuery));
     return matchCity && matchCat && matchSearch;
   });
 
@@ -221,6 +267,8 @@ export default function CustomerApp({ profile, onRequireAuth }) {
     };
     return map[st] || st;
   };
+
+  const currentStoreObj = activeStore || stores.find((s) => s.id === cart[0]?.store_id);
 
   return (
     <div className="max-w-5xl mx-auto px-3 py-3 pb-24 space-y-3">
@@ -386,20 +434,79 @@ export default function CustomerApp({ profile, onRequireAuth }) {
           )}
         </div>
       ) : (
-        /* الصفحة الرئيسية للزائر والزبون: عرض 4 واجهات متاجر فوراً بتصميم أنيق وخفيف */
+        /* الصفحة الرئيسية للزائر والزبون */
         <>
-          <div className="flex gap-2 items-center">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-gray-400 absolute right-3 top-2.5" />
-              <input
-                type="text"
-                placeholder="ابحث عن مطعم، سوبرماركت، صيدلية..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pr-9 pl-3 py-2 bg-white border border-gray-200 rounded-xl text-xs shadow-sm focus:outline-none focus:border-emerald-600"
-              />
-            </div>
+          <div className="relative">
+            <Search className="w-4 h-4 text-emerald-600 absolute right-3 top-2.5" />
+            <input
+              type="text"
+              placeholder="ابحث عن منتج لمقارنة الأسعار أو ابحث عن متجر..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pr-9 pl-3 py-2.5 bg-white border border-gray-200 rounded-xl text-xs shadow-sm focus:outline-none focus:border-emerald-600"
+            />
           </div>
+
+          {/* بطاقة المساعد الذكي AI لمقارنة الأسعار بين المتاجر */}
+          {smartPriceComparison && (
+            <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 rounded-2xl p-3.5 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <div className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+                    <Sparkles className="w-3.5 h-3.5" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-xs text-emerald-950">المساعد الذكي لمقارنة الأسعار</h3>
+                    <p className="text-[10px] text-emerald-700">
+                      {smartPriceComparison.maxSavings > 0
+                        ? `يمكنك توفير حتى ${smartPriceComparison.maxSavings.toLocaleString()} ${smartPriceComparison.currency} باختيار المتجر الأوفر`
+                        : `تم العثور على ${smartPriceComparison.items.length} خيارات متطابقة في السعر`}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="divide-y divide-emerald-100 bg-white rounded-xl border border-emerald-100 overflow-hidden">
+                {smartPriceComparison.items.map((item) => (
+                  <div key={item.id} className="p-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-extrabold text-xs text-gray-900">{item.name}</span>
+                        {item.isCheapest ? (
+                          <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full flex items-center gap-0.5">
+                            <TrendingDown className="w-3 h-3" /> الأوفر سعراً
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full">
+                            +{item.priceDiff.toLocaleString()} {smartPriceComparison.currency} فرق
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => openStore(item.stores)}
+                        className="text-[11px] text-emerald-700 font-bold hover:underline mt-0.5 block"
+                      >
+                        متجر: {item.stores?.name}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <span className="font-extrabold text-xs text-gray-900">
+                        {Number(item.price).toLocaleString()} {smartPriceComparison.currency}
+                      </span>
+                      <button
+                        onClick={() => addToCart(item, item.stores)}
+                        className="bg-emerald-600 text-white p-1.5 rounded-lg hover:bg-emerald-700 transition"
+                        title="أضف للسلة"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             {CATEGORIES.map((cat) => (
@@ -474,7 +581,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
               <ShoppingBag className="w-4 h-4" />
               {profile ? `إتمام الطلب (${cart.reduce((a, b) => a + b.quantity, 0)} أصناف)` : 'سجّل برقمك لإتمام الطلب'}
             </span>
-            <span>{subtotal} {activeStore?.cities?.currency}</span>
+            <span>{subtotal} {currentStoreObj?.cities?.currency}</span>
           </button>
         </div>
       )}
@@ -500,7 +607,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                   <option value="">-- اختر المنطقة لتحديد أجرة التوصيل --</option>
                   {zones.map((z) => (
                     <option key={z.id} value={z.id}>
-                      {z.name} (توصيل: {z.delivery_fee} {activeStore?.cities?.currency})
+                      {z.name} (توصيل: {z.delivery_fee} {currentStoreObj?.cities?.currency})
                     </option>
                   ))}
                 </select>
@@ -535,11 +642,11 @@ export default function CustomerApp({ profile, onRequireAuth }) {
               />
 
               <div className="bg-gray-50 p-3.5 rounded-2xl space-y-1.5 text-xs">
-                <div className="flex justify-between"><span>قيمة الأصناف:</span><b>{subtotal} {activeStore?.cities?.currency}</b></div>
-                <div className="flex justify-between"><span>أجرة التوصيل:</span><b>{deliveryFee} {activeStore?.cities?.currency}</b></div>
+                <div className="flex justify-between"><span>قيمة الأصناف:</span><b>{subtotal} {currentStoreObj?.cities?.currency}</b></div>
+                <div className="flex justify-between"><span>أجرة التوصيل:</span><b>{deliveryFee} {currentStoreObj?.cities?.currency}</b></div>
                 <div className="flex justify-between text-sm font-extrabold text-emerald-700 pt-1.5 border-t">
                   <span>المجموع الكلي (نقداً عند التسليم):</span>
-                  <span>{totalAmount} {activeStore?.cities?.currency}</span>
+                  <span>{totalAmount} {currentStoreObj?.cities?.currency}</span>
                 </div>
               </div>
 
