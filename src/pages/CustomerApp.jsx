@@ -12,9 +12,8 @@ const CATEGORIES = [
   { id: 'gifts', label: 'هدايا' },
 ];
 
-// دالة تطبيع النص العربي للبحث الذكي (توحيد الألف والياء والتاء المربوطة)
 function normalizeArabic(text = '') {
-  return text
+  return String(text)
     .toLowerCase()
     .replace(/[أإآ]/g, 'ا')
     .replace(/ة/g, 'ه')
@@ -31,13 +30,11 @@ export default function CustomerApp({ profile, onRequireAuth }) {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // عرض تفاصيل متجر محدد
   const [activeStore, setActiveStore] = useState(null);
   const [storeTab, setStoreTab] = useState('menu');
   const [products, setProducts] = useState([]);
   const [gallery, setGallery] = useState([]);
 
-  // السلة وإتمام الطلب
   const [cart, setCart] = useState([]);
   const [showCart, setShowCart] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
@@ -48,7 +45,6 @@ export default function CustomerApp({ profile, onRequireAuth }) {
   const [mapPos, setMapPos] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // طلباتي السابقة والحالية
   const [viewMode, setViewMode] = useState('browse');
   const [myOrders, setMyOrders] = useState([]);
 
@@ -84,7 +80,6 @@ export default function CustomerApp({ profile, onRequireAuth }) {
     });
   }, [selectedCityId]);
 
-  // محرك المساعد الذكي لمقارنة الأسعار عبر المتاجر
   const smartPriceComparison = useMemo(() => {
     const q = normalizeArabic(searchQuery);
     if (q.length < 2) return null;
@@ -101,7 +96,6 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
     const lowestPrice = Number(matching[0].price);
     const highestPrice = Number(matching[matching.length - 1].price);
-    const maxSavings = highestPrice - lowestPrice;
 
     return {
       items: matching.map((item) => ({
@@ -109,8 +103,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
         priceDiff: Number(item.price) - lowestPrice,
         isCheapest: Number(item.price) === lowestPrice,
       })),
-      lowestPrice,
-      maxSavings,
+      maxSavings: highestPrice - lowestPrice,
       currency: matching[0].stores?.cities?.currency || '',
     };
   }, [searchQuery, allCityProducts, selectedCityId]);
@@ -130,6 +123,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
   }, [viewMode, profile]);
 
   const openStore = async (store) => {
+    if (!store) return;
     setActiveStore(store);
     setStoreTab('menu');
     if (store.city_id) setSelectedCityId(store.city_id);
@@ -143,19 +137,27 @@ export default function CustomerApp({ profile, onRequireAuth }) {
   };
 
   const addToCart = (product, storeOverride = null) => {
-    const targetStore = storeOverride || activeStore;
-    if (!targetStore?.is_open) return alert('عذراً، هذا المتجر مغلق حالياً.');
-    if (cart.length > 0 && cart[0].store_id !== targetStore.id) {
-      if (!confirm('تحتوي سلتك على أصناف من متجر آخر. هل تريد إفراغ السلة والبدء من هذا المتجر؟')) return;
-      setActiveStore(targetStore);
-      setCart([{ ...product, quantity: 1 }]);
+    const targetStore = storeOverride || activeStore || stores.find((s) => s.id === product.store_id);
+    if (targetStore && targetStore.is_open === false) {
+      alert('عذراً، هذا المتجر مغلق حالياً.');
       return;
     }
-    if (!activeStore) setActiveStore(targetStore);
     setCart((prev) => {
       const exists = prev.find((i) => i.id === product.id);
-      if (exists) return prev.map((i) => (i.id === product.id ? { ...i, quantity: i.quantity + 1 } : i));
-      return [...prev, { ...product, quantity: 1 }];
+      if (exists) {
+        return prev.map((i) => (i.id === product.id ? { ...i, quantity: i.quantity + 1 } : i));
+      }
+      return [
+        ...prev,
+        {
+          id: product.id,
+          name: product.name,
+          price: Number(product.price) || 0,
+          store_id: product.store_id,
+          store_name: targetStore?.name || 'متجر',
+          quantity: 1,
+        },
+      ];
     });
   };
 
@@ -169,7 +171,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
   const handleOpenCheckout = () => {
     if (!profile) {
-      onRequireAuth();
+      if (onRequireAuth) onRequireAuth();
       return;
     }
     setShowCheckout(true);
@@ -177,66 +179,102 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
   const handleOpenOrders = () => {
     if (!profile) {
-      onRequireAuth();
+      if (onRequireAuth) onRequireAuth();
       return;
     }
     setViewMode('orders');
   };
 
-  const subtotal = cart.reduce((acc, i) => acc + Number(i.price) * i.quantity, 0);
+  const cartGroupedByStore = useMemo(() => {
+    const groups = {};
+    cart.forEach((item) => {
+      const sId = item.store_id || 'unknown';
+      if (!groups[sId]) {
+        const stObj = stores.find((s) => s.id === sId);
+        groups[sId] = {
+          storeId: sId,
+          storeName: item.store_name || stObj?.name || 'متجر',
+          storeObj: stObj,
+          items: [],
+          storeSubtotal: 0,
+        };
+      }
+      groups[sId].items.push(item);
+      groups[sId].storeSubtotal += Number(item.price || 0) * Number(item.quantity || 1);
+    });
+    return Object.values(groups);
+  }, [cart, stores]);
+
+  const subtotal = cart.reduce((acc, i) => acc + Number(i.price || 0) * Number(i.quantity || 1), 0);
   const selectedZone = zones.find((z) => z.id === selectedZoneId);
-  const deliveryFee = Number(selectedZone?.delivery_fee || 0);
+  const baseDeliveryFee = Number(selectedZone?.delivery_fee || 0);
+  const extraStoresCount = Math.max(0, cartGroupedByStore.length - 1);
+  const deliveryFee = baseDeliveryFee + extraStoresCount * (baseDeliveryFee * 0.5);
   const totalAmount = subtotal + deliveryFee;
+  const currentCurrency = cities.find((c) => c.id === selectedCityId)?.currency || 'ل.س';
 
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
-    if (!profile) return onRequireAuth();
+    if (!profile) return handleOpenCheckout();
     if (cart.length === 0) return;
     if (!deliveryAddress.trim() || !customerPhone.trim()) return alert('يرجى إدخال العنوان ورقم الهاتف.');
 
-    const orderStore = activeStore || stores.find((s) => s.id === cart[0].store_id);
     setSubmitting(true);
     try {
-      const commissionAmount = (subtotal * Number(orderStore?.commission_rate || 10)) / 100;
+      const batchId = typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
-      const { data: order, error } = await supabase
-        .from('orders')
-        .insert({
-          customer_id: profile.id,
-          store_id: orderStore.id,
-          city_id: orderStore.city_id || selectedCityId || null,
-          zone_id: selectedZoneId || null,
-          delivery_address: deliveryAddress,
-          customer_phone: customerPhone,
-          lat: mapPos?.lat || null,
-          lng: mapPos?.lng || null,
-          subtotal,
-          delivery_fee: deliveryFee,
-          total_amount: totalAmount,
-          commission_amount: commissionAmount,
-          notes,
-        })
-        .select()
-        .single();
+      const storeGroups = cartGroupedByStore;
 
-      if (error) throw error;
+      for (let idx = 0; idx < storeGroups.length; idx++) {
+        const grp = storeGroups[idx];
+        const st = grp.storeObj;
+        const groupDeliveryFee = idx === 0 ? baseDeliveryFee : baseDeliveryFee * 0.5;
+        const commissionAmount = (grp.storeSubtotal * Number(st?.commission_rate || 10)) / 100;
 
-      const itemsToInsert = cart.map((item) => ({
-        order_id: order.id,
-        product_id: item.id,
-        product_name: item.name,
-        quantity: item.quantity,
-        unit_price: item.price,
-      }));
-      await supabase.from('order_items').insert(itemsToInsert);
+        const { data: order, error } = await supabase
+          .from('orders')
+          .insert({
+            batch_id: batchId,
+            customer_id: profile.id,
+            store_id: grp.storeId,
+            city_id: st?.city_id || selectedCityId || null,
+            zone_id: selectedZoneId || null,
+            delivery_address: deliveryAddress,
+            customer_phone: customerPhone,
+            lat: mapPos?.lat || null,
+            lng: mapPos?.lng || null,
+            subtotal: grp.storeSubtotal,
+            delivery_fee: groupDeliveryFee,
+            total_amount: grp.storeSubtotal + groupDeliveryFee,
+            commission_amount: commissionAmount,
+            notes: storeGroups.length > 1 ? `[طلب مجمّع من ${storeGroups.length} متاجر] ${notes}` : notes,
+          })
+          .select()
+          .single();
 
-      await supabase.from('notifications').insert({
-        user_id: orderStore.owner_id,
-        title: `طلب جديد #${order.order_number}!`,
-        message: `لديك طلب جديد بقيمة ${subtotal} ${orderStore.cities?.currency || ''} من ${profile.full_name}`,
-        type: 'order',
-        related_id: order.id,
-      });
+        if (error) throw error;
+
+        const itemsToInsert = grp.items.map((item) => ({
+          order_id: order.id,
+          product_id: item.id,
+          product_name: item.name,
+          quantity: item.quantity,
+          unit_price: item.price,
+        }));
+        await supabase.from('order_items').insert(itemsToInsert);
+
+        if (st?.owner_id) {
+          await supabase.from('notifications').insert({
+            user_id: st.owner_id,
+            title: `طلب جديد #${order.order_number}!`,
+            message: `لديك طلب جديد بقيمة ${grp.storeSubtotal} ${currentCurrency} من ${profile.full_name}`,
+            type: 'order',
+            related_id: order.id,
+          });
+        }
+      }
 
       setCart([]);
       setShowCheckout(false);
@@ -269,11 +307,8 @@ export default function CustomerApp({ profile, onRequireAuth }) {
     return map[st] || st;
   };
 
-  const currentStoreObj = activeStore || stores.find((s) => s.id === cart[0]?.store_id);
-
   return (
     <div className="max-w-5xl mx-auto px-3 py-3 pb-24 space-y-3">
-      {/* شريط المدينة والتنقل الخفيف */}
       <div className="bg-white px-3 py-2 rounded-2xl border border-gray-100 shadow-sm flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <MapPin className="w-4 h-4 text-emerald-600 flex-shrink-0" />
@@ -291,12 +326,14 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
         <div className="flex gap-1.5">
           <button
+            type="button"
             onClick={() => { setViewMode('browse'); setActiveStore(null); }}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${viewMode === 'browse' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
           >
             المتاجر
           </button>
           <button
+            type="button"
             onClick={handleOpenOrders}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${viewMode === 'orders' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-700'}`}
           >
@@ -333,9 +370,9 @@ export default function CustomerApp({ profile, onRequireAuth }) {
           )}
         </div>
       ) : activeStore ? (
-        /* واجهة المتجر من الداخل */
         <div className="space-y-3">
           <button
+            type="button"
             onClick={() => setActiveStore(null)}
             className="text-xs font-bold text-gray-600 flex items-center gap-1 hover:text-emerald-600"
           >
@@ -367,12 +404,14 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
             <div className="flex border-t">
               <button
+                type="button"
                 onClick={() => setStoreTab('menu')}
                 className={`flex-1 py-2.5 text-xs font-bold flex items-center justify-center gap-1.5 ${storeTab === 'menu' ? 'border-b-2 border-emerald-600 text-emerald-600' : 'text-gray-500'}`}
               >
                 <Store className="w-3.5 h-3.5" /> الأصناف ({products.length})
               </button>
               <button
+                type="button"
                 onClick={() => setStoreTab('gallery')}
                 className={`flex-1 py-2.5 text-xs font-bold flex items-center justify-center gap-1.5 ${storeTab === 'gallery' ? 'border-b-2 border-emerald-600 text-emerald-600' : 'text-gray-500'}`}
               >
@@ -392,7 +431,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                         <img src={p.image_url} alt={p.name} className="w-14 h-14 rounded-xl object-cover flex-shrink-0" />
                       ) : (
                         <div className="w-14 h-14 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-extrabold text-xs flex-shrink-0">
-                          {p.name.slice(0, 2)}
+                          {String(p.name || '').slice(0, 2)}
                         </div>
                       )}
                       <div>
@@ -406,13 +445,14 @@ export default function CustomerApp({ profile, onRequireAuth }) {
 
                     {inCart ? (
                       <div className="flex items-center gap-1.5 bg-emerald-50 px-2 py-1 rounded-xl">
-                        <button onClick={() => updateQty(p.id, 1)} className="p-0.5 text-emerald-700"><Plus className="w-3.5 h-3.5" /></button>
+                        <button type="button" onClick={() => updateQty(p.id, 1)} className="p-0.5 text-emerald-700"><Plus className="w-3.5 h-3.5" /></button>
                         <span className="text-xs font-extrabold">{inCart.quantity}</span>
-                        <button onClick={() => updateQty(p.id, -1)} className="p-0.5 text-emerald-700"><Minus className="w-3.5 h-3.5" /></button>
+                        <button type="button" onClick={() => updateQty(p.id, -1)} className="p-0.5 text-emerald-700"><Minus className="w-3.5 h-3.5" /></button>
                       </div>
                     ) : (
                       <button
-                        onClick={() => addToCart(p)}
+                        type="button"
+                        onClick={() => addToCart(p, activeStore)}
                         className="bg-emerald-600 text-white p-2 rounded-xl hover:bg-emerald-700 transition"
                       >
                         <Plus className="w-4 h-4" />
@@ -435,7 +475,6 @@ export default function CustomerApp({ profile, onRequireAuth }) {
           )}
         </div>
       ) : (
-        /* الصفحة الرئيسية للزائر والزبون */
         <>
           <div className="relative">
             <Search className="w-4 h-4 text-emerald-600 absolute right-3 top-2.5" />
@@ -448,22 +487,19 @@ export default function CustomerApp({ profile, onRequireAuth }) {
             />
           </div>
 
-          {/* بطاقة المساعد الذكي AI لمقارنة الأسعار بين المتاجر */}
           {smartPriceComparison && (
             <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 rounded-2xl p-3.5 shadow-sm space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
-                    <Sparkles className="w-3.5 h-3.5" />
-                  </div>
-                  <div>
-                    <h3 className="font-extrabold text-xs text-emerald-950">المساعد الذكي لمقارنة الأسعار</h3>
-                    <p className="text-[10px] text-emerald-700">
-                      {smartPriceComparison.maxSavings > 0
-                        ? `يمكنك توفير حتى ${smartPriceComparison.maxSavings.toLocaleString()} ${smartPriceComparison.currency} باختيار المتجر الأوفر`
-                        : `تم العثور على ${smartPriceComparison.items.length} خيارات متطابقة في السعر`}
-                    </p>
-                  </div>
+              <div className="flex items-center gap-1.5">
+                <div className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+                  <Sparkles className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-xs text-emerald-950">المساعد الذكي لمقارنة الأسعار</h3>
+                  <p className="text-[10px] text-emerald-700">
+                    {smartPriceComparison.maxSavings > 0
+                      ? `يمكنك توفير حتى ${smartPriceComparison.maxSavings.toLocaleString()} ${smartPriceComparison.currency} باختيار المتجر الأوفر`
+                      : `تم العثور على ${smartPriceComparison.items.length} خيارات متطابقة في السعر`}
+                  </p>
                 </div>
               </div>
 
@@ -484,6 +520,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                         )}
                       </div>
                       <button
+                        type="button"
                         onClick={() => openStore(item.stores)}
                         className="text-[11px] text-emerald-700 font-bold hover:underline mt-0.5 block"
                       >
@@ -496,6 +533,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                         {Number(item.price).toLocaleString()} {smartPriceComparison.currency}
                       </span>
                       <button
+                        type="button"
                         onClick={() => addToCart(item, item.stores)}
                         className="bg-emerald-600 text-white p-1.5 rounded-lg hover:bg-emerald-700 transition"
                         title="أضف للسلة"
@@ -512,6 +550,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
           <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             {CATEGORIES.map((cat) => (
               <button
+                type="button"
                 key={cat.id}
                 onClick={() => setSelectedCategory(cat.id)}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${selectedCategory === cat.id ? 'bg-emerald-600 text-white shadow-sm' : 'bg-white text-gray-600 border border-gray-100'}`}
@@ -521,7 +560,6 @@ export default function CustomerApp({ profile, onRequireAuth }) {
             ))}
           </div>
 
-          {/* شبكة 2x2 أنيقة وخفيفة على العين تظهر 4 واجهات متاجر فوراً على الشاشة */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {filteredStores.length === 0 ? (
               <div className="col-span-full bg-white p-10 rounded-2xl text-center text-xs text-gray-400 border">
@@ -556,7 +594,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                       <img src={store.logo_url} alt="logo" className="w-9 h-9 rounded-xl object-cover border border-gray-100 flex-shrink-0" />
                     ) : (
                       <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-extrabold text-xs flex-shrink-0">
-                        {store.name.slice(0, 2)}
+                        {String(store.name || '').slice(0, 2)}
                       </div>
                     )}
                     <div className="min-w-0">
@@ -571,16 +609,16 @@ export default function CustomerApp({ profile, onRequireAuth }) {
         </>
       )}
 
-      {/* زر السلة العائم */}
       {cart.length > 0 && !showCart && !showCheckout && (
         <div className="fixed bottom-4 left-3 right-3 max-w-4xl mx-auto z-30">
           <button
+            type="button"
             onClick={() => setShowCart(true)}
             className="w-full bg-emerald-600 text-white p-3.5 rounded-2xl shadow-xl flex items-center justify-between font-extrabold text-xs sm:text-sm hover:bg-emerald-700 transition"
           >
             <span className="flex items-center gap-2">
               <ShoppingBag className="w-4 h-4" />
-              عرض سلة المشتريات ({cart.reduce((a, b) => a + b.quantity, 0)} أصناف من {cartGroupedByStore.length} متاجر)
+              عرض سلة المشتريات ({cart.reduce((a, b) => a + b.quantity, 0)} أصناف)
             </span>
             <span>{subtotal} {currentCurrency}</span>
           </button>
@@ -594,7 +632,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
               <h3 className="font-extrabold text-sm flex items-center gap-1.5">
                 <ShoppingBag className="w-4 h-4 text-emerald-600" /> سلة المشتريات
               </h3>
-              <button onClick={() => setShowCart(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
+              <button type="button" onClick={() => setShowCart(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
             </div>
 
             <div className="space-y-2.5">
@@ -639,7 +677,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                 onClick={() => { setShowCart(false); handleOpenCheckout(); }}
                 className="py-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700"
               >
-                {profile ? "المتابعة لإتمام الطلب" : "سجّل برقمك للتأكيد"}
+                {profile ? 'المتابعة لإتمام الطلب' : 'سجّل برقمك للتأكيد'}
               </button>
             </div>
           </div>
@@ -650,8 +688,8 @@ export default function CustomerApp({ profile, onRequireAuth }) {
         <div className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-5 max-h-[90vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-extrabold text-sm">مراجعة السلة وإتمام الطلب</h3>
-              <button onClick={() => setShowCheckout(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
+              <h3 className="font-extrabold text-sm">إتمام الطلب وتحديد العنوان</h3>
+              <button type="button" onClick={() => setShowCheckout(false)} className="text-xs text-gray-500 font-bold">إغلاق</button>
             </div>
 
             <form onSubmit={handlePlaceOrder} className="space-y-3">
@@ -714,7 +752,7 @@ export default function CustomerApp({ profile, onRequireAuth }) {
                 disabled={submitting}
                 className="w-full bg-emerald-600 text-white font-extrabold py-3.5 rounded-2xl text-sm hover:bg-emerald-700 transition"
               >
-                {submitting ? "جاري إرسال الطلب..." : "تأكيد وإرسال الطلب الآن"}
+                {submitting ? 'جاري إرسال الطلب...' : 'تأكيد وإرسال الطلب الآن'}
               </button>
             </form>
           </div>
