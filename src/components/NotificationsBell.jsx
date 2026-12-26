@@ -28,6 +28,16 @@ export default function NotificationsBell({ userId }) {
   useEffect(() => {
     if (!userId) return;
 
+    // ربط حساب المستخدم مع OneSignal لاستلام الإشعارات والهاتف مغلق
+    if (window.OneSignalDeferred) {
+      window.OneSignalDeferred.push(async function(OneSignal) {
+        try {
+          await OneSignal.login(String(userId));
+          await OneSignal.Notifications.requestPermission();
+        } catch (e) {}
+      });
+    }
+
     const fetchNotifications = async () => {
       const { data } = await supabase
         .from('notifications')
