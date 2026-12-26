@@ -154,6 +154,7 @@ export default function CustomerApp({ profile }) {
     let query = supabase
       .from('orders')
       .select('*, stores(name), cities(currency), order_items(*)')
+      .not('status', 'in', '(completed,cancelled)')
       .order('created_at', { ascending: false });
 
     if (profile?.id) {
