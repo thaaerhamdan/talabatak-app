@@ -1,1 +1,1 @@
-importScripts("https://onesignal.com");
+importScripts("https://onesignal.com/OneSignalSDK.sw.js");
