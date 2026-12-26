@@ -314,6 +314,36 @@ export default function CustomerApp({ profile }) {
     }
   };
 
+  const handleCancelOrder = async (order) => {
+    if (order.driver_id || !["pending", "ready"].includes(order.status)) {
+      return alert("عذراً، لا يمكن إلغاء الطلب بعد استلامه من قِبل مندوب التوصيل.");
+    }
+    if (!confirm(`هل أنت متأكد من إلغاء الطلب #${order.order_number}؟`)) return;
+
+    const { error } = await supabase
+      .from("orders")
+      .update({ status: "cancelled" })
+      .eq("id", order.id)
+      .is("driver_id", null);
+
+    if (error) {
+      return alert("تعذر إلغاء الطلب: " + error.message);
+    }
+
+    if (order.stores?.owner_id) {
+      await supabase.from("notifications").insert({
+        user_id: order.stores.owner_id,
+        title: `تم إلغاء الطلب #${order.order_number} من الزبون`,
+        message: `قام الزبون (${order.customer_name}) بإلغاء الطلب قبل التوصيل.`,
+        type: "order",
+        related_id: order.id,
+      });
+    }
+
+    setMyOrders((prev) => prev.filter((item) => item.id !== order.id));
+    alert("تم إلغاء الطلب بنجاح.");
+  };
+
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
     if (cart.length === 0) return;
