@@ -67,7 +67,10 @@ export default function App() {
       }
     });
 
-    useEffect(() => {
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
     if (profile?.id && window.OneSignalDeferred) {
       window.OneSignalDeferred.push(async function(OneSignal) {
         try {
@@ -77,9 +80,6 @@ export default function App() {
       });
     }
   }, [profile?.id]);
-
-  return () => subscription.unsubscribe();
-  }, []);
 
   if (loading) {
     return (
