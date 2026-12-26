@@ -74,8 +74,8 @@ export default function App() {
     if (profile?.id && window.OneSignalDeferred) {
       window.OneSignalDeferred.push(async function(OneSignal) {
         try {
-          await OneSignal.login(String(profile.id));
           await OneSignal.Notifications.requestPermission();
+          await OneSignal.login(String(profile.id));
         } catch (e) {}
       });
     }
